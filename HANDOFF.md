@@ -46,23 +46,22 @@ cd apps/web && npm run lint && npm run build
 
 ## State at handoff
 
-- **Git:** branch `main`, remote `origin` = github.com/AhzamMehdi/indexa (**private**). See the last section for whether the latest push went through.
+- **Git:** branch `main`, remote `origin` = github.com/AhzamMehdi/indexa (**private**), everything pushed.
 - **Done:** phase 1 audit engine and CLI, local app with 14 tools, Settings page, AI connections, MCP server and app linking. Details: [docs/roadmap.md](docs/roadmap.md).
 - **Styling is a placeholder**: plain Tailwind in `apps/web/src/components/ui.tsx`. The user said they will change the visuals later.
 
 ## Open items, in rough priority order
 
-1. **Push access.** If pushing fails with "refusing to allow an OAuth App to create or update workflow … without `workflow` scope", run `gh auth refresh -h github.com -s workflow`, then `git push -u origin main`.
-2. **Try app linking in real sessions.** Tests cover the config edits, a stdio round trip and a live audit over MCP, but no real Claude Code, Codex, Cursor or Gemini session has used it yet. Run `indexa link claude-code`, start a new Claude Code session, and ask it to audit a site with Indexa.
-3. **Use the AI connections.** Nothing uses them yet. Phase 2 (V0-022 to V0-028) is next: a provider abstraction that sends requests, repeated sampling, citation extraction, brand matching, and prompt packs. Use the official `anthropic` SDK for Claude, with model `claude-opus-5-5` by default.
-4. **Release packaging.** The wheel must include the built UI (`src/indexa/ui/static`, git-ignored). Add a release workflow that runs `npm run build` before `python -m build`. Check that the name "indexa" is free on PyPI.
-5. **Unverified live path:** PageSpeed Insights has only been tested with mocked responses. It needs a run with a real key (`indexa connect pagespeed`).
-6. **Decisions to confirm with the user:**
+1. **Try app linking in real sessions.** Tests cover the config edits, a stdio round trip and a live audit over MCP, but no real Claude Code, Codex, Cursor or Gemini session has used it yet. Run `indexa link claude-code`, start a new Claude Code session, and ask it to audit a site with Indexa.
+2. **Use the AI connections.** Nothing uses them yet. Phase 2 (V0-022 to V0-028) is next: a provider abstraction that sends requests, repeated sampling, citation extraction, brand matching, and prompt packs. Use the official `anthropic` SDK for Claude, with model `claude-opus-5-5` by default.
+3. **Release packaging.** The wheel must include the built UI (`src/indexa/ui/static`, git-ignored). Add a release workflow that runs `npm run build` before `python -m build`. Check that the name "indexa" is free on PyPI.
+4. **Unverified live path:** PageSpeed Insights has only been tested with mocked responses. It needs a run with a real key (`indexa connect pagespeed`).
+5. **Decisions to confirm with the user:**
    - AGPL-3.0-or-later vs AGPL-3.0-only.
    - The single Python package layout instead of separate `packages/*`.
    - Whether the repo should become public.
-7. **Put the PRD in the repo** (e.g. `docs/prd.md`) if the user agrees.
-8. **Visual design** once the user chooses a direction.
+6. **Put the PRD in the repo** (e.g. `docs/prd.md`) if the user agrees.
+7. **Visual design** once the user chooses a direction.
 
 ## Things that will trip you up
 
@@ -72,3 +71,4 @@ cd apps/web && npm run lint && npm run build
 - **Subscription sign-ins:** don't make Indexa call `claude -p`, `codex exec` or `cursor-agent` to power its own features. Anthropic's terms forbid routing requests through Pro, Max or Ultra plan credentials in third-party apps; OpenAI and Cursor have similar limits. Linking runs the other way, with the apps calling Indexa over MCP.
 - **Tests must not touch real settings.** `conftest.py` redirects `indexa.ai.links._home` and `_which`. Keep new code going through those seams.
 - **Windows:** the user develops on Windows, with Git Bash and PowerShell. `.gitattributes` normalises line endings to LF.
+- **Pushing:** git pushes with its own stored credential. The `gh` token lacks the `workflow` scope, so if a push that changes `.github/workflows/` is ever refused, run `gh auth refresh -h github.com -s workflow`.
