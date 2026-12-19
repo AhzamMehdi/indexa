@@ -104,6 +104,8 @@ export function Settings() {
         </>
       )}
 
+      <LinkedApps />
+
       <Panel title="This session">
         {status ? (
           <dl className="grid gap-x-6 gap-y-2 text-sm sm:grid-cols-[14rem_1fr]">
@@ -302,4 +304,97 @@ function ConnectionCard({
 function sentence(text: string) {
   const capitalised = text.charAt(0).toUpperCase() + text.slice(1);
   return /[.!?]$/.test(capitalised) ? capitalised : `${capitalised}.`;
+}
+
+type AppLink = {
+  id: string;
+  name: string;
+  installed: boolean;
+  linked: boolean;
+  settings_file: string;
+  docs_url: string;
+  manual: string;
+};
+
+/** Indexa as an MCP server for AI coding apps, whose own AI then runs Indexa's checks. */
+function LinkedApps() {
+  const [apps, setApps] = useState<AppLink[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [message, setMessage] = useState<string | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+
+  useEffect(() => {
+    api<AppLink[]>("/links")
+      .then(setApps)
+      .catch((err: Error) => setError(err.message));
+  }, []);
+
+  async function change(app: AppLink) {
+    setBusy(app.id);
+    setError(null);
+    setMessage(null);
+    try {
+      const row = await api<AppLink & { message: string }>(`/links/${app.id}`, undefined, app.linked ? "DELETE" : "POST");
+      setApps((rows) => rows?.map((r) => (r.id === row.id ? row : r)) ?? null);
+      setMessage(row.message);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  return (
+    <section className="space-y-3">
+      <h2 className="text-xl font-semibold">Use Indexa in your AI coding app</h2>
+      <p className="max-w-3xl text-sm text-neutral-600 dark:text-neutral-400">
+        Link an app and its AI can run Indexa&apos;s checks, then explain the results or fix your site&apos;s code. It
+        runs inside that app, under your own plan with it. Indexa never uses those apps&apos; sign-ins itself: their
+        terms reserve subscription sign-ins for their own apps. Try asking: &ldquo;Use Indexa to audit
+        example.com and fix what it finds in this project.&rdquo;
+      </p>
+      {message && <p className="text-sm text-emerald-700 dark:text-emerald-400">{message}</p>}
+      {error && <ErrorNote message={error} />}
+      {!apps && !error && <Loading label="Looking for apps…" />}
+      {apps && (
+        <div className="divide-y divide-neutral-200 rounded-lg border border-neutral-200 bg-white dark:divide-neutral-800 dark:border-neutral-800 dark:bg-neutral-900">
+          {apps.map((app) => (
+            <div key={app.id} className="space-y-2 p-4 text-sm">
+              <div className="flex flex-wrap items-center gap-3">
+                <span className="font-semibold">{app.name}</span>
+                {app.linked ? (
+                  <Badge tone="good">Linked</Badge>
+                ) : app.installed ? (
+                  <Badge>Not linked</Badge>
+                ) : (
+                  <Badge>Not found on this computer</Badge>
+                )}
+                <span className="ml-auto flex gap-2">
+                  {(app.installed || app.linked) && (
+                    <button type="button" onClick={() => change(app)} disabled={busy !== null} className={secondaryButtonClass}>
+                      {busy === app.id ? "Working…" : app.linked ? "Unlink" : "Link"}
+                    </button>
+                  )}
+                </span>
+              </div>
+              <details>
+                <summary className="cursor-pointer text-neutral-500">Set it up by hand</summary>
+                <pre className="mt-2 overflow-x-auto rounded-md bg-neutral-950 p-3 text-xs text-neutral-100">{app.manual}</pre>
+                <p className="mt-1 text-xs text-neutral-500">
+                  Or run <code>indexa link {app.id}</code>.{" "}
+                  <a href={app.docs_url} target="_blank" rel="noopener noreferrer" className="underline">
+                    {app.name} MCP docs
+                  </a>
+                </p>
+              </details>
+            </div>
+          ))}
+        </div>
+      )}
+      <p className="text-xs text-neutral-500">
+        Linked apps can check public sites. To let them check localhost, link from the terminal with{" "}
+        <code>indexa link &lt;app&gt; --allow-private</code>.
+      </p>
+    </section>
+  );
 }

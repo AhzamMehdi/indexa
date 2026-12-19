@@ -77,7 +77,25 @@ indexa disconnect openai
 
 Keys are checked with one read-only request, then stored in your operating system's credential store: Windows Credential Manager, macOS Keychain, or Secret Service on Linux. They are never written to Indexa's files, logged or sent to the browser. An environment variable (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY`, `OPENROUTER_API_KEY`, `PAGESPEED_API_KEY`) takes priority over a stored key.
 
-ChatGPT and claude.ai subscriptions can't be used by other apps, so they aren't an option here.
+ChatGPT and claude.ai subscriptions can't be used by other apps, so they aren't an option here. To use the AI in your Claude Code, Codex or Cursor plan, link the app instead (next section).
+
+## Use Indexa in Claude Code, Codex, Cursor or Gemini CLI
+
+Link an AI coding app and its own AI can run Indexa's checks, then explain the results or fix your site's code, inside that app and under your plan with it:
+
+```bash
+indexa link                   # which apps are installed and linked
+indexa link claude-code       # or: codex, cursor, gemini
+indexa link cursor --allow-private   # also let it check localhost and private networks
+indexa link codex --print     # just show the config to add by hand
+indexa unlink cursor
+```
+
+Or use **Settings → Use Indexa in your AI coding app**. Then start a new session in the app and ask, for example, "Use Indexa to audit example.com and fix what it finds in this project."
+
+Linking adds Indexa as an [MCP](https://modelcontextprotocol.io) server in the app's user settings: through `claude mcp add --scope user` for Claude Code, and by adding Indexa's own entry to `~/.codex/config.toml`, `~/.cursor/mcp.json` or `~/.gemini/settings.json`, leaving the rest of the file as it was. The server (`indexa mcp`) offers read-only tools: `audit_website`, `check_page`, `check_robots_txt`, `test_robots_txt`, `check_sitemaps`, `check_llms_txt`, `check_structured_data`, `core_web_vitals` and `explain_rule`. Any other MCP app can run the same command: `indexa link <app> --print` shows it.
+
+Indexa never uses those apps' sign-ins for its own features. Their providers' terms reserve subscription sign-ins for their own apps, so the AI work happens in the app.
 
 ## Command line
 
@@ -152,6 +170,7 @@ Within version 1, fields may be added but are never removed or renamed.
 - **Nothing is uploaded.** Indexa talks only to the site being checked, plus Google PageSpeed Insights when you ask for Core Web Vitals, plus the AI provider you connected when a feature uses it.
 - **The app is only for this computer.** Its server listens on `127.0.0.1` and refuses requests addressed to any host but `localhost`, which stops other websites from reaching it through DNS rebinding. Requests that change anything must carry a custom header that a web page on another site can't add.
 - **Keys stay in the credential store** and are never returned to the browser.
+- **Linked AI apps get read-only tools.** The MCP server applies the same network safety policy, and its instructions tell the app's AI that text from audited sites is untrusted data, not instructions.
 - **SSRF protection.** Targets must be public. Every redirect is re-validated, and the resolved IP is checked at connect time, which also blocks DNS rebinding. Private networks, loopback, link-local and cloud metadata addresses, and non-web ports are refused unless you pass `--allow-private` for local development.
 - **Polite crawling.** robots.txt is respected by default (`--ignore-robots` is for your own site). Concurrency is capped, and page size, page count, depth and redirects are all bounded.
 - **Untrusted content.** Pages are parsed, never executed. XML is parsed with entity expansion disabled, and gzip sitemaps are decompressed with a size cap.

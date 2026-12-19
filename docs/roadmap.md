@@ -47,6 +47,10 @@ Tracks the v0 requirements from the product requirements document (IDs `V0-xxx`)
 
 Anthropic (`ant auth login` sign-in or API key), OpenAI, Gemini, OpenRouter (browser sign-in with OAuth PKCE, or key) and Ollama, plus a PageSpeed Insights key. Connect from Settings or with `indexa connect`. Keys are checked with one read-only request and stored in the OS credential store via `keyring`; environment variables take priority.
 
+## Linking AI coding apps (done)
+
+`indexa mcp` is an MCP server (official `mcp` SDK, v2) with 9 read-only tools built on the same `indexa.toolkit` functions as the app. `indexa link` registers it with Claude Code (`claude mcp add --scope user`), Codex (`config.toml`), Cursor (`mcp.json`) and Gemini CLI (`settings.json`), also from Settings. Verified: stdio round trip and a live audit over MCP; Claude Code's flags against the installed CLI. Not yet verified: a real session in each app.
+
 Still to do: final visual design, saved reports, an end-to-end browser test suite, and the release build that bundles the interface into the wheel.
 
 ## Phase 2: intelligence engine (next)
@@ -84,4 +88,5 @@ These resolve open questions in the requirements document. They can be revisited
 - **The interface has no checks of its own.** Browser-only tools are limited to generators and previews; anything that inspects a site goes through the server.
 - **Keys live in the OS credential store** (`keyring`), never in Indexa's files. The only thing Indexa writes to its settings folder is whether Anthropic uses the `ant` sign-in.
 - **No ChatGPT or claude.ai subscription sign-in.** Those subscriptions can't be used by third-party apps; Anthropic's `ant auth login` (Claude Console) and OpenRouter's OAuth are the supported sign-ins.
+- **AI coding apps link to Indexa, not the other way round.** Anthropic's terms forbid third-party apps from routing requests through Free, Pro, Max or Ultra plan credentials, and OpenAI and Cursor restrict sharing plan usage similarly, so Indexa doesn't drive `claude -p`, `codex exec` or `cursor-agent` for its own features. Instead those apps use Indexa as an MCP server, inside their own sessions.
 - **No component library yet.** Plain Tailwind classes, collected in `apps/web/src/components/ui.tsx`, until the visual design is chosen; shadcn/ui can be added then.

@@ -100,7 +100,26 @@ def _parser() -> argparse.ArgumentParser:
     disconnect.add_argument("provider", help=f"one of: {', '.join(_provider_ids())}")
 
     sub.add_parser("connections", help="show which AI providers and services are connected")
+
+    link_cmd = sub.add_parser(
+        "link", help="let an AI coding app (Claude Code, Codex, Cursor, Gemini CLI) use Indexa's checks"
+    )
+    link_cmd.add_argument("app", nargs="?", help=f"one of: {', '.join(_app_ids())}; omit to see what's linked")
+    link_cmd.add_argument("--allow-private", action="store_true", help="let the app check localhost and private networks")
+    link_cmd.add_argument("--print", action="store_true", help="only show how to link by hand")
+
+    unlink_cmd = sub.add_parser("unlink", help="remove Indexa from an AI coding app")
+    unlink_cmd.add_argument("app", help=f"one of: {', '.join(_app_ids())}")
+
+    mcp_cmd = sub.add_parser("mcp", help="run Indexa's MCP server on stdin/stdout (started by linked apps)")
+    mcp_cmd.add_argument("--allow-private", action="store_true", help="allow checking localhost and private networks")
     return parser
+
+
+def _app_ids() -> list[str]:
+    from indexa.ai.links import APPS
+
+    return list(APPS)
 
 
 def _add_ui_flags(parser: argparse.ArgumentParser) -> None:
@@ -496,6 +515,52 @@ def _connect_openrouter() -> int:
     return EXIT_OK
 
 
+def cmd_link(args: argparse.Namespace) -> int:
+    from indexa.ai import links
+
+    if args.app is None:
+        for app_id, app in links.APPS.items():
+            status = links.link_status(app_id)
+            state = "linked" if status["linked"] else ("not linked" if status["installed"] else "not installed")
+            print(f" {'✓' if status['linked'] else '·'} {app.name:<12} {state}")
+        print("\nLink one with `indexa link <app>`: " + ", ".join(links.APPS))
+        print("Its AI can then run Indexa's checks, under your own plan with that app.")
+        return EXIT_OK
+    if args.app not in links.APPS:
+        _err(f"unknown app {args.app!r} (choose from {', '.join(links.APPS)})")
+        return EXIT_USAGE
+    if args.print:
+        print(links.manual_steps(args.app, allow_private=args.allow_private))
+        return EXIT_OK
+    try:
+        print(links.link(args.app, allow_private=args.allow_private))
+    except links.LinkError as exc:
+        _err(str(exc))
+        return EXIT_USAGE
+    return EXIT_OK
+
+
+def cmd_unlink(args: argparse.Namespace) -> int:
+    from indexa.ai import links
+
+    try:
+        print(links.unlink(args.app))
+    except links.LinkError as exc:
+        _err(str(exc))
+        return EXIT_USAGE
+    return EXIT_OK
+
+
+def cmd_mcp(args: argparse.Namespace) -> int:
+    from indexa.mcp_server import run
+
+    try:
+        run(allow_private=args.allow_private)
+    except KeyboardInterrupt:
+        pass
+    return EXIT_OK
+
+
 def cmd_disconnect(args: argparse.Namespace) -> int:
     from indexa.ai import credentials
     from indexa.ai.providers import PROVIDERS
@@ -538,5 +603,11 @@ def main(argv: list[str] | None = None) -> int:
         return cmd_disconnect(args)
     if args.command == "connections":
         return cmd_connections(args)
+    if args.command == "link":
+        return cmd_link(args)
+    if args.command == "unlink":
+        return cmd_unlink(args)
+    if args.command == "mcp":
+        return cmd_mcp(args)
     parser.print_help()
     return EXIT_USAGE

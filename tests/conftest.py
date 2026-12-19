@@ -50,6 +50,13 @@ def isolated_credentials(monkeypatch, tmp_path) -> MemoryKeyring:
         for var in provider.env_vars:
             monkeypatch.delenv(var, raising=False)
     monkeypatch.setenv("OLLAMA_HOST", "127.0.0.1:9")  # discard port: never a real Ollama
+    # Never read or change the real Claude Code, Codex, Cursor or Gemini settings.
+    from indexa.ai import links
+
+    monkeypatch.setattr(links, "_home", lambda: tmp_path / "home")
+    monkeypatch.setattr(links, "_which", lambda name: None)
+    monkeypatch.delenv("CODEX_HOME", raising=False)
+    monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
     yield store
     keyring.set_keyring(previous)
 FILLER = (

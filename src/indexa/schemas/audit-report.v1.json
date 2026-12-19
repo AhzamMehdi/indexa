@@ -16,7 +16,7 @@
       "type": "object",
       "required": ["interface", "started_at", "finished_at", "settings", "ai_used"],
       "properties": {
-        "interface": {"enum": ["cli", "api", "web"]},
+        "interface": {"enum": ["cli", "api", "web", "mcp"]},
         "started_at": {"type": "string"},
         "finished_at": {"type": ["string", "null"]},
         "duration_ms": {"type": ["integer", "null"]},

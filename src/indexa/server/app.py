@@ -18,7 +18,6 @@ pages the user visits rather than against the user:
 from __future__ import annotations
 
 import asyncio
-import json
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -29,40 +28,24 @@ from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, Red
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from indexa import __version__
+from indexa import __version__, toolkit
 from indexa.ai import credentials
+from indexa.ai.links import APPS, LinkError, link, link_status, unlink
 from indexa.ai.openrouter import OpenRouterError, PendingFlows, exchange
 from indexa.ai.providers import PROVIDERS
 from indexa.ai.verify import check
 from indexa.api import audit_async
 from indexa.audit.registry import all_rules
-from indexa.audit.rules.ai_readiness import llms_txt_problems
-from indexa.audit.rules.structured_data import has_schema_context, missing_required_properties
-from indexa.crawler.crawler import (
-    DEFAULT_USER_AGENT,
-    CrawlError,
-    CrawlLimits,
-    fetch_robots,
-    fetch_text,
-    load_sitemaps,
-)
-from indexa.crawler.page import iter_types, parse_html
-from indexa.crawler.robots import RobotsTxt
-from indexa.crawler.urls import host_of, origin_of, path_and_query
+from indexa.crawler.crawler import CrawlError, CrawlLimits
 from indexa.data.ai_crawlers import AI_CRAWLERS, SEARCH_CRAWLERS
 from indexa.integrations.pagespeed import run_pagespeed
-from indexa.net.fetcher import Fetcher
-from indexa.net.safety import InvalidURLError, SafetyPolicy, UnsafeTargetError, validate_url
+from indexa.net.safety import InvalidURLError, SafetyPolicy, UnsafeTargetError
 from indexa.report.render import to_markdown
 
 PACKAGED_UI = Path(__file__).resolve().parent.parent / "ui" / "static"
 LOCAL_HOSTNAMES = frozenset({"localhost", "127.0.0.1", "[::1]"})
 CLIENT_HEADER = "x-indexa"
 MAX_PASTE_BYTES = 512 * 1024
-
-# For endpoints that never touch the network: URL syntax checks only.
-_SYNTAX_ONLY = SafetyPolicy(allow_private=True)
-
 
 @dataclass
 class ServerSettings:
@@ -105,58 +88,6 @@ class KeyBody(BaseModel):
 
 
 # -- helpers --------------------------------------------------------------------
-
-
-def _crawler_rows(robots: RobotsTxt | None, url: str) -> list[dict[str, Any]]:
-    rows = []
-    for crawler in SEARCH_CRAWLERS + AI_CRAWLERS:
-        decision = robots.decide(crawler.token, path_and_query(url)) if robots else None
-        rows.append(
-            {
-                "agent": crawler.token,
-                "operator": crawler.operator,
-                "purpose": crawler.purpose,
-                "note": crawler.note,
-                "allowed": None if decision is None else decision.allowed,
-                "matched_rule": decision.rule.directive if decision and decision.rule else None,
-                "line": decision.rule.line if decision and decision.rule else None,
-            }
-        )
-    return rows
-
-
-def _robots_summary(parsed: RobotsTxt) -> dict[str, Any]:
-    return {
-        "groups": [
-            {
-                "agents": group.agents,
-                "rules": [{"directive": rule.directive, "line": rule.line} for rule in group.rules],
-                "crawl_delay": group.crawl_delay,
-            }
-            for group in parsed.groups
-        ],
-        "sitemaps": parsed.sitemaps,
-        "invalid_lines": parsed.invalid_lines,
-    }
-
-
-def _jsonld_result(blocks: list[tuple[Any, str | None]]) -> list[dict[str, Any]]:
-    out = []
-    for data, error in blocks:
-        if error:
-            out.append({"valid": False, "error": error, "types": [], "missing_required": [], "has_context": None})
-            continue
-        out.append(
-            {
-                "valid": True,
-                "error": None,
-                "types": sorted(set(iter_types(data))),
-                "has_context": has_schema_context(data),
-                "missing_required": [{"type": t, "property": p} for t, p in missing_required_properties(data)],
-                "data": data,
-            }
-        )
-    return out
 
 
 def hostname(host_header: str) -> str:
@@ -207,15 +138,12 @@ def create_app(
 
     def target(url: str) -> str:
         try:
-            return validate_url(url, policy, assume_scheme=True)
+            return toolkit.validate_target(url, policy)
         except UnsafeTargetError as exc:
             hint = "" if settings.allow_private else " To check a local development server, start Indexa with `indexa --allow-private`."
             raise HTTPException(400, detail=f"{exc}.{hint}") from exc
         except InvalidURLError as exc:
             raise HTTPException(400, detail=str(exc)) from exc
-
-    def fetcher() -> Fetcher:
-        return Fetcher(policy, user_agent=DEFAULT_USER_AGENT, timeout=15.0, concurrency=4, transport=transport)
 
     # -- app information ---------------------------------------------------------
 
@@ -286,114 +214,37 @@ def create_app(
     @app.post("/api/tools/robots")
     async def robots_check(body: UrlBody):
         """Fetch a site's robots.txt and show which crawlers may reach the URL."""
-        url = target(body.url)
-        async with fetcher() as f:
-            info = await fetch_robots(f, origin_of(url))
-        return {
-            "url": info.url,
-            "checked_url": url,
-            "outcome": info.outcome,
-            "status": info.status,
-            "error": info.error,
-            "truncated": info.truncated,
-            "text": info.text,
-            **_robots_summary(info.parsed if info.outcome == "ok" else RobotsTxt()),
-            "crawlers": _crawler_rows(info.parsed if info.outcome == "ok" else None, url),
-        }
+        return await toolkit.robots_report(target(body.url), policy=policy, transport=transport)
 
     @app.post("/api/tools/robots-test")
     async def robots_test(body: RobotsTestBody):
         """Test pasted robots.txt rules against a URL. Makes no network requests."""
-        # Nothing is fetched, so only the URL's syntax matters.
         try:
-            url = validate_url(body.url, _SYNTAX_ONLY, assume_scheme=True)
+            return toolkit.robots_test(body.robots_txt, body.url, body.agent)
         except (InvalidURLError, UnsafeTargetError) as exc:
             raise HTTPException(400, detail=str(exc)) from exc
-        parsed = RobotsTxt.parse(body.robots_txt)
-        rows = _crawler_rows(parsed, url)
-        if body.agent:
-            decision = parsed.decide(body.agent, path_and_query(url))
-            rows.insert(
-                0,
-                {
-                    "agent": body.agent,
-                    "operator": "custom",
-                    "purpose": None,
-                    "note": "",
-                    "allowed": decision.allowed,
-                    "matched_rule": decision.rule.directive if decision.rule else None,
-                    "line": decision.rule.line if decision.rule else None,
-                },
-            )
-        return {"checked_url": url, **_robots_summary(parsed), "crawlers": rows}
 
     @app.post("/api/tools/sitemap")
     async def sitemap_check(body: UrlBody):
         """Discover and validate a site's sitemaps."""
-        url = target(body.url)
-        async with fetcher() as f:
-            origin = origin_of(url)
-            robots = await fetch_robots(f, origin)
-            docs, urls = await load_sitemaps(f, origin, robots, host_of(url))
-        return {
-            "robots_lists_sitemaps": bool(robots.outcome == "ok" and robots.parsed.sitemaps),
-            "sitemaps": [
-                {
-                    "url": d.url,
-                    "source": d.source,
-                    "status": d.status,
-                    "kind": d.kind,
-                    "url_count": d.url_count,
-                    "child_sitemaps": d.child_sitemaps,
-                    "foreign_urls": d.foreign_urls,
-                    "error": d.error,
-                }
-                for d in docs
-            ],
-            "total_urls": len(urls),
-            "sample_urls": urls[:50],
-        }
+        return await toolkit.sitemap_report(target(body.url), policy=policy, transport=transport)
 
     @app.post("/api/tools/llms-txt")
     async def llms_txt_check(body: UrlBody):
         """Fetch /llms.txt and check it against the llmstxt.org proposal."""
-        url = target(body.url)
-        async with fetcher() as f:
-            resource = await fetch_text(f, f"{origin_of(url)}/llms.txt", max_bytes=256 * 1024)
-        return {
-            "url": resource.url,
-            "found": resource.found,
-            "status": resource.status,
-            "content_type": resource.content_type or None,
-            "error": resource.error,
-            "problems": llms_txt_problems(resource.text, resource.content_type) if resource.found else [],
-            "text": resource.text,
-        }
+        return await toolkit.llms_txt_report(target(body.url), policy=policy, transport=transport)
 
     @app.post("/api/tools/schema")
     async def schema_check(body: SchemaBody):
         """Check JSON-LD from a page URL or pasted code."""
         if body.jsonld:
-            try:
-                blocks = [(json.loads(body.jsonld), None)]
-            except json.JSONDecodeError as exc:
-                blocks = [(None, f"{exc.msg} (line {exc.lineno}, column {exc.colno})")]
-            return {"source": "pasted", "url": None, "blocks": _jsonld_result(blocks)}
+            return toolkit.schema_from_jsonld(body.jsonld)
         if not body.url:
             raise HTTPException(400, detail="Provide a URL or JSON-LD to check.")
-        url = target(body.url)
-        async with fetcher() as f:
-            fetched = await f.fetch(url)
-        if not fetched.ok or not fetched.is_html:
-            raise HTTPException(422, detail=f"Could not load an HTML page from {url} ({fetched.error or fetched.status}).")
-        data = parse_html(fetched.body, fetched.final_url, host_of(fetched.final_url), fetched.charset)
-        blocks = [(b.data, b.error) for b in data.jsonld]
-        return {
-            "source": "url",
-            "url": fetched.final_url,
-            "has_microdata": data.has_microdata,
-            "blocks": _jsonld_result(blocks),
-        }
+        try:
+            return await toolkit.schema_from_url(target(body.url), policy=policy, transport=transport)
+        except toolkit.CheckError as exc:
+            raise HTTPException(422, detail=str(exc)) from exc
 
     @app.post("/api/render/markdown", response_class=PlainTextResponse)
     async def render_markdown(report: dict[str, Any]):
@@ -516,6 +367,35 @@ def create_app(
         except (OpenRouterError, credentials.CredentialStoreError) as exc:
             return RedirectResponse(f"/settings/?error={quote(str(exc))}", status_code=303)
         return RedirectResponse("/settings/?connected=openrouter", status_code=303)
+
+    # -- links to AI coding apps (Indexa as their MCP server) --------------------
+
+    def app_or_404(app_id: str):
+        if app_id not in APPS:
+            raise HTTPException(404, detail=f"Unknown app {app_id!r}.")
+        return APPS[app_id]
+
+    @app.get("/api/links")
+    async def links():
+        return [await asyncio.to_thread(link_status, a) for a in APPS]
+
+    @app.post("/api/links/{app_id}")
+    async def link_app(app_id: str):
+        app_or_404(app_id)
+        try:
+            message = await asyncio.to_thread(link, app_id, allow_private=False)
+        except LinkError as exc:
+            raise HTTPException(400, detail=str(exc)) from exc
+        return {**await asyncio.to_thread(link_status, app_id), "message": message}
+
+    @app.delete("/api/links/{app_id}")
+    async def unlink_app(app_id: str):
+        app_or_404(app_id)
+        try:
+            message = await asyncio.to_thread(unlink, app_id)
+        except LinkError as exc:
+            raise HTTPException(400, detail=str(exc)) from exc
+        return {**await asyncio.to_thread(link_status, app_id), "message": message}
 
     # -- the interface -----------------------------------------------------------
 

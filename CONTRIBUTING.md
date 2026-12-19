@@ -48,7 +48,7 @@ Evidence goes in `evidence` as small JSON values. Never put page HTML or body te
 
 The interface in `apps/web` presents results; it never re-implements checks (PRD §8.3).
 
-1. **Logic goes in the engine.** If the tool checks a live URL, add or reuse an engine function and expose it as a `POST /api/tools/<name>` endpoint in `src/indexa/server/app.py`. Validate URLs with `target()`, which applies the network safety policy, and add a test to `tests/test_server.py`. Generators that only transform what the user types can run entirely in the browser.
+1. **Logic goes in the engine.** If the tool checks a live URL, put the check in `src/indexa/toolkit.py` and expose it twice: as a `POST /api/tools/<name>` endpoint in `src/indexa/server/app.py`, and as a read-only tool in `src/indexa/mcp_server.py` for linked AI apps. Validate URLs with `target()` in each, which applies the network safety policy. Add tests to `tests/test_server.py` and `tests/test_mcp.py`. Keep MCP output compact: summaries and evidence, never whole pages. Generators that only transform what the user types can run entirely in the browser.
 2. **Register the tool** in `apps/web/src/lib/tools.ts` with a slug, name, one-line summary, category and an honest `runsIn` privacy label:
    - `live`: Indexa fetches a URL.
    - `api`: Indexa checks pasted input and fetches nothing.

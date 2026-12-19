@@ -18,6 +18,7 @@ dependencies = [
     "uvicorn>=0.29",
     "keyring>=25",          # keys live in the OS credential store
     "anthropic>=2,<3",      # official SDK for Claude
+    "mcp>=2.4,<3",          # MCP server for AI coding apps (indexa mcp)
 ]
 classifiers = [
     "Environment :: Console",
