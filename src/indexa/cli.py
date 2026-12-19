@@ -1,5 +1,7 @@
 """Command-line interface.
 
+``indexa`` on its own starts the local app and opens it in the browser.
+
 Exit codes (stable, for CI):
   0  audit completed; no finding at or above --fail-on
   1  audit completed; at least one finding at or above --fail-on
@@ -10,6 +12,8 @@ Exit codes (stable, for CI):
 from __future__ import annotations
 
 import argparse
+import asyncio
+import getpass
 import io
 import json
 import sys
@@ -33,9 +37,11 @@ _EXTENSION_FORMATS = {".json": "json", ".md": "markdown", ".markdown": "markdown
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="indexa",
-        description="Open-source toolkit for search and AI discoverability.",
+        description="See how search engines and AI systems find, read and describe your website. "
+        "Run `indexa` on its own to open the app in your browser.",
     )
     parser.add_argument("--version", action="version", version=f"indexa {__version__}")
+    _add_ui_flags(parser)  # `indexa --port 9000` works like `indexa ui --port 9000`
     sub = parser.add_subparsers(dest="command", metavar="COMMAND")
 
     audit = sub.add_parser("audit", help="crawl a website and report technical and AI-readiness issues")
@@ -78,11 +84,39 @@ def _parser() -> argparse.ArgumentParser:
     config = sub.add_parser("config", help="show the effective configuration")
     config.add_argument("--config", help="config file to load")
 
-    serve = sub.add_parser("serve", help="run the HTTP API used by the web interface (needs indexa[web])")
-    serve.add_argument("--host", default="127.0.0.1", help="interface to bind (default 127.0.0.1)")
-    serve.add_argument("--port", type=int, default=8000)
-    serve.add_argument("--reload", action="store_true", help="restart on code changes (development)")
+    ui = sub.add_parser("ui", help="open the Indexa app in your browser (the default when no command is given)")
+    _add_ui_flags(ui)
+
+    connect = sub.add_parser("connect", help="connect an AI provider or PageSpeed Insights")
+    connect.add_argument("provider", nargs="?", help=f"one of: {', '.join(_provider_ids())}")
+    connect.add_argument(
+        "--sign-in",
+        action="store_true",
+        help="sign in instead of pasting a key (Anthropic: uses `ant auth login`; OpenRouter: browser sign-in)",
+    )
+    connect.add_argument("--no-verify", action="store_true", help="store the key without checking it first")
+
+    disconnect = sub.add_parser("disconnect", help="forget a stored key or sign-in")
+    disconnect.add_argument("provider", help=f"one of: {', '.join(_provider_ids())}")
+
+    sub.add_parser("connections", help="show which AI providers and services are connected")
     return parser
+
+
+def _add_ui_flags(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--port", type=int, help="port on 127.0.0.1 (default: first free from 8484)")
+    parser.add_argument("--no-browser", action="store_true", help="don't open a browser window")
+    parser.add_argument(
+        "--allow-private",
+        action="store_true",
+        help="allow checking localhost and private-network sites, e.g. your development server",
+    )
+
+
+def _provider_ids() -> list[str]:
+    from indexa.ai.providers import PROVIDERS
+
+    return list(PROVIDERS)
 
 
 def _use_utf8_streams() -> None:
@@ -286,13 +320,199 @@ def cmd_config(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
-def cmd_serve(args: argparse.Namespace) -> int:
+def cmd_ui(args: argparse.Namespace) -> int:
+    from indexa.server.launch import PortUnavailableError, run
+
     try:
-        import uvicorn
-    except ImportError:
-        _err("the API server needs extra packages: pip install 'indexa[web]'")
+        run(port=args.port, open_browser=not args.no_browser, allow_private=args.allow_private)
+    except PortUnavailableError as exc:
+        _err(str(exc))
         return EXIT_USAGE
-    uvicorn.run("indexa.server.app:create_app", factory=True, host=args.host, port=args.port, reload=args.reload)
+    except KeyboardInterrupt:
+        pass
+    return EXIT_OK
+
+
+def cmd_connections(args: argparse.Namespace) -> int:
+    from indexa.ai import credentials
+    from indexa.ai.providers import PROVIDERS
+    from indexa.ai.verify import check
+
+    for provider in PROVIDERS.values():
+        if provider.needs_key:
+            credential = credentials.get(provider.id)
+            mark, detail = ("✓" if credential.connected else "·"), credential.describe()
+        else:
+            result = asyncio.run(check(provider.id, None))
+            mark, detail = ("✓" if result.ok else "·"), result.message
+        print(f" {mark} {provider.name:<28} {detail}")
+    print("\nConnect one with `indexa connect <provider>`, or open Settings in the app.")
+    return EXIT_OK
+
+
+def _choose(prompt: str, options: list[str]) -> int | None:
+    for number, option in enumerate(options, 1):
+        print(f"  {number}. {option}")
+    try:
+        answer = input(f"{prompt} [1-{len(options)}]: ").strip()
+    except EOFError:
+        return None
+    return int(answer) - 1 if answer.isdigit() and 1 <= int(answer) <= len(options) else None
+
+
+def cmd_connect(args: argparse.Namespace) -> int:
+    from indexa.ai import credentials
+    from indexa.ai.providers import PROVIDERS
+    from indexa.ai.verify import check
+
+    provider_id = args.provider
+    if provider_id is None:
+        providers = list(PROVIDERS.values())
+        choice = _choose("Connect which provider?", [f"{p.name}: {p.note}" for p in providers])
+        if choice is None:
+            _err("no provider chosen")
+            return EXIT_USAGE
+        provider_id = providers[choice].id
+    if provider_id not in PROVIDERS:
+        _err(f"unknown provider {provider_id!r} (choose from {', '.join(PROVIDERS)})")
+        return EXIT_USAGE
+    provider = PROVIDERS[provider_id]
+
+    if not provider.needs_key:
+        result = asyncio.run(check(provider_id, None))
+        print(result.message)
+        return EXIT_OK if result.ok else EXIT_UNREACHABLE
+
+    sign_in = args.sign_in
+    if provider.sign_in and not sign_in:
+        how = "Sign in with the Anthropic CLI (ant auth login)" if provider.sign_in == "ant" else "Sign in with your browser"
+        choice = _choose(f"How do you want to connect {provider.name}?", [how, "Paste an API key"])
+        if choice is None:
+            _err("no option chosen")
+            return EXIT_USAGE
+        sign_in = choice == 0
+    elif sign_in and not provider.sign_in:
+        _err(f"{provider.name} has no sign-in; paste a key instead")
+        return EXIT_USAGE
+
+    try:
+        if sign_in and provider.sign_in == "ant":
+            return _connect_ant(provider_id)
+        if sign_in and provider.sign_in == "openrouter":
+            return _connect_openrouter()
+        print(f"Create a key at {provider.key_url}")
+        key = getpass.getpass(f"Paste your {provider.name} key (it won't be shown): ").strip()
+        if not key:
+            _err("no key entered")
+            return EXIT_USAGE
+        if not args.no_verify:
+            result = asyncio.run(check(provider_id, key))
+            if not result.ok:
+                _err(result.message)
+                return EXIT_USAGE
+        credentials.store_key(provider_id, key)
+    except credentials.CredentialStoreError as exc:
+        _err(str(exc))
+        return EXIT_USAGE
+    except (KeyboardInterrupt, EOFError):
+        _err("cancelled")
+        return 130
+    print(f"Connected {provider.name}. The key is stored in {credentials.store_name()}.")
+    return EXIT_OK
+
+
+def _connect_ant(provider_id: str) -> int:
+    from indexa.ai import credentials
+    from indexa.ai.verify import check
+
+    print("Indexa uses the sign-in from Anthropic's `ant` command-line tool. If you haven't yet, run:")
+    print("    ant auth login")
+    print("It signs you in to the Claude Console in your browser; API usage is billed to that organization.")
+    input("Press Enter when you're signed in... ")
+    result = asyncio.run(check(provider_id, None))
+    if not result.ok:
+        _err(result.message)
+        return EXIT_USAGE
+    credentials.use_sign_in(provider_id)
+    print(f"Connected Anthropic using your `ant` sign-in. {result.message}")
+    return EXIT_OK
+
+
+def _connect_openrouter() -> int:
+    """Browser sign-in with a one-off callback server on localhost."""
+    import threading
+    import webbrowser
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+    from urllib.parse import parse_qs, urlparse
+
+    from indexa.ai import credentials
+    from indexa.ai.openrouter import OpenRouterError, PendingFlows, exchange
+
+    flows = PendingFlows()
+    flow = flows.start()
+    received: dict[str, str | None] = {}
+    done = threading.Event()
+
+    class Callback(BaseHTTPRequestHandler):
+        def do_GET(self):  # noqa: N802 (http.server API)
+            query = parse_qs(urlparse(self.path).query)
+            if urlparse(self.path).path != "/callback":
+                self.send_error(404)
+                return
+            received["code"] = (query.get("code") or [None])[0]
+            received["state"] = (query.get("state") or [None])[0]
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.end_headers()
+            self.wfile.write(b"<p style='font-family:system-ui'>You can close this tab and return to the terminal.</p>")
+            done.set()
+
+        def log_message(self, *args):  # keep the terminal quiet
+            pass
+
+    server = HTTPServer(("127.0.0.1", 0), Callback)
+    port = server.server_address[1]
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    url = flow.authorize_url(f"http://localhost:{port}/callback")
+    print("Opening OpenRouter in your browser. If nothing opens, visit:")
+    print(f"    {url}")
+    webbrowser.open(url)
+    try:
+        if not done.wait(timeout=600):
+            _err("timed out waiting for the browser sign-in")
+            return EXIT_USAGE
+    finally:
+        server.shutdown()
+    try:
+        if not received.get("code"):
+            raise OpenRouterError("OpenRouter didn't return a sign-in code (was access denied?).")
+        finished = flows.finish(received.get("state"))
+        key = asyncio.run(exchange(received["code"], finished))
+        credentials.store_key("openrouter", key)
+    except OpenRouterError as exc:
+        _err(str(exc))
+        return EXIT_USAGE
+    print(f"Connected OpenRouter. The key is stored in {credentials.store_name()}.")
+    return EXIT_OK
+
+
+def cmd_disconnect(args: argparse.Namespace) -> int:
+    from indexa.ai import credentials
+    from indexa.ai.providers import PROVIDERS
+
+    if args.provider not in PROVIDERS:
+        _err(f"unknown provider {args.provider!r} (choose from {', '.join(PROVIDERS)})")
+        return EXIT_USAGE
+    try:
+        removed = credentials.delete(args.provider)
+    except credentials.CredentialStoreError as exc:
+        _err(str(exc))
+        return EXIT_USAGE
+    name = PROVIDERS[args.provider].name
+    remaining = credentials.get(args.provider)
+    print(f"Disconnected {name}." if removed else f"{name} had no stored key or sign-in.")
+    if remaining.connected:
+        print(f"It is still connected {remaining.describe()}; remove that variable to disconnect it fully.")
     return EXIT_OK
 
 
@@ -300,6 +520,8 @@ def main(argv: list[str] | None = None) -> int:
     _use_utf8_streams()
     parser = _parser()
     args = parser.parse_args(argv)
+    if args.command is None:
+        return cmd_ui(args)
     if args.command == "audit":
         return cmd_audit(args)
     if args.command == "rules":
@@ -308,7 +530,13 @@ def main(argv: list[str] | None = None) -> int:
         return cmd_report(args)
     if args.command == "config":
         return cmd_config(args)
-    if args.command == "serve":
-        return cmd_serve(args)
+    if args.command == "ui":
+        return cmd_ui(args)
+    if args.command == "connect":
+        return cmd_connect(args)
+    if args.command == "disconnect":
+        return cmd_disconnect(args)
+    if args.command == "connections":
+        return cmd_connections(args)
     parser.print_help()
     return EXIT_USAGE

@@ -44,17 +44,21 @@ Every rule must:
 
 Evidence goes in `evidence` as small JSON values. Never put page HTML or body text in a finding.
 
-## Adding a web tool
+## Adding a tool to the app
 
-The web app in `apps/web` presents results; it never re-implements checks (PRD §8.3).
+The interface in `apps/web` presents results; it never re-implements checks (PRD §8.3).
 
-1. **Logic goes in the engine.** If the tool checks a live URL, add or reuse an engine function and expose it as a `POST /api/tools/<name>` endpoint in `src/indexa/server/app.py`. Use `target()` for URL validation and `throttle()` for rate limiting, and add a test to `tests/test_server.py`. Generators that only transform what the user types can run entirely in the browser.
+1. **Logic goes in the engine.** If the tool checks a live URL, add or reuse an engine function and expose it as a `POST /api/tools/<name>` endpoint in `src/indexa/server/app.py`. Validate URLs with `target()`, which applies the network safety policy, and add a test to `tests/test_server.py`. Generators that only transform what the user types can run entirely in the browser.
 2. **Register the tool** in `apps/web/src/lib/tools.ts` with a slug, name, one-line summary, category and an honest `runsIn` privacy label:
-   - `live`: the server fetches a URL.
-   - `api`: the server checks pasted input and fetches nothing.
-   - `browser`: nothing leaves the device.
-3. **Write the component** in `apps/web/src/components/tools/` and add it to the map in `index.tsx`. For URL tools, use `UrlForm`, `useRun` and `addRecent` from `shared.tsx`, so `?url=` links and recent checks work.
-4. **Check it:** run `npm run lint && npm run build`. The tool page, the sitemap and llms.txt pick up the new entry automatically.
+   - `live`: Indexa fetches a URL.
+   - `api`: Indexa checks pasted input and fetches nothing.
+   - `browser`: nothing leaves the page.
+3. **Write the component** in `apps/web/src/components/tools/` and add it to the map in `index.tsx`. For URL tools, use `UrlForm`, `useRun` and `addRecent` from `shared.tsx`, so `?url=` links and recent checks work. Call the server with `api()` from `src/lib/api.ts`, which adds the `X-Indexa` header the server requires.
+4. **Check it:** run `npm run lint && npm run build`. The build copies the interface into `src/indexa/ui/static`, so restarting `indexa` serves it.
+
+## Adding an AI provider
+
+Providers are listed in `src/indexa/ai/providers.py`. Add a cheap, read-only credential check to `src/indexa/ai/verify.py` (for Anthropic, use the official `anthropic` SDK). Keys are only ever handled through `src/indexa/ai/credentials.py`: never log them, put them in error messages, or return them from an endpoint. Add tests to `tests/test_connections.py`; they run against an in-memory credential store.
 
 ## Data files
 

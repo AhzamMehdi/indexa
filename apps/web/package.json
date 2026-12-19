@@ -1,11 +1,10 @@
 {
-  "name": "web",
+  "name": "indexa-ui",
   "version": "0.1.0",
   "private": true,
   "scripts": {
     "dev": "next dev",
-    "build": "next build",
-    "start": "next start",
+    "build": "next build && node scripts/copy-to-package.mjs",
     "lint": "eslint"
   },
   "dependencies": {

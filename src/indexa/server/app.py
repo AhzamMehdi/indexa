@@ -1,27 +1,39 @@
-"""FastAPI application behind the web interface.
+"""The local server behind Indexa's browser interface.
 
-Every endpoint calls the same engine functions as the CLI (PRD §8.3): the web
-app never re-implements audit logic. All targets are validated with the
-default :class:`SafetyPolicy`, which cannot be relaxed through the API.
+``indexa`` starts it on 127.0.0.1 and opens the browser. Every tool endpoint
+calls the same engine functions as the CLI (PRD §8.3); the interface itself is
+a static build served from ``indexa/ui/static``.
 
-Run with ``indexa serve`` (development) or any ASGI server:
-``uvicorn indexa.server.app:create_app --factory``.
+Because it runs on the user's machine, the server defends against the web
+pages the user visits rather than against the user:
+
+* it only answers requests whose Host is localhost, which blocks DNS
+  rebinding (a remote site that re-points its name at 127.0.0.1);
+* requests that change anything must carry an ``X-Indexa`` header, which a
+  cross-site page cannot add without a CORS preflight this server never
+  approves;
+* keys are kept in the OS credential store and never returned to the browser.
 """
 
 from __future__ import annotations
 
 import asyncio
 import json
-import os
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
+from urllib.parse import quote
 
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import PlainTextResponse
+from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from indexa import __version__
+from indexa.ai import credentials
+from indexa.ai.openrouter import OpenRouterError, PendingFlows, exchange
+from indexa.ai.providers import PROVIDERS
+from indexa.ai.verify import check
 from indexa.api import audit_async
 from indexa.audit.registry import all_rules
 from indexa.audit.rules.ai_readiness import llms_txt_problems
@@ -42,51 +54,24 @@ from indexa.integrations.pagespeed import run_pagespeed
 from indexa.net.fetcher import Fetcher
 from indexa.net.safety import InvalidURLError, SafetyPolicy, UnsafeTargetError, validate_url
 from indexa.report.render import to_markdown
-from indexa.server.ratelimit import RateLimiter
+
+PACKAGED_UI = Path(__file__).resolve().parent.parent / "ui" / "static"
+LOCAL_HOSTNAMES = frozenset({"localhost", "127.0.0.1", "[::1]"})
+CLIENT_HEADER = "x-indexa"
+MAX_PASTE_BYTES = 512 * 1024
 
 # For endpoints that never touch the network: URL syntax checks only.
 _SYNTAX_ONLY = SafetyPolicy(allow_private=True)
 
-MAX_PASTE_BYTES = 512 * 1024
-
-
-def _env_int(name: str, default: int) -> int:
-    try:
-        return int(os.environ.get(name, default))
-    except ValueError:
-        return default
-
 
 @dataclass
 class ServerSettings:
-    max_pages: int = field(default_factory=lambda: _env_int("INDEXA_MAX_PAGES", 20))
-    audits_per_hour: int = field(default_factory=lambda: _env_int("INDEXA_AUDITS_PER_HOUR", 10))
-    tools_per_hour: int = field(default_factory=lambda: _env_int("INDEXA_TOOLS_PER_HOUR", 120))
-    max_concurrent_audits: int = field(default_factory=lambda: _env_int("INDEXA_MAX_CONCURRENT_AUDITS", 4))
-    audit_timeout: float = field(default_factory=lambda: float(_env_int("INDEXA_AUDIT_TIMEOUT", 90)))
-    cors_origins: list[str] = field(
-        default_factory=lambda: [o for o in os.environ.get("INDEXA_CORS_ORIGINS", "").split(",") if o]
-    )
-    # Number of reverse proxies in front of the API that append to X-Forwarded-For
-    # (0 = use the socket address). See client_address().
-    trusted_proxies: int = field(default_factory=lambda: max(0, _env_int("INDEXA_TRUST_PROXY", 0)))
-    pagespeed_api_key: str | None = field(default_factory=lambda: os.environ.get("PAGESPEED_API_KEY") or None)
-
-
-def client_address(forwarded_for: str, socket_address: str, trusted_proxies: int) -> str:
-    """The address rate limits are keyed on.
-
-    Each proxy appends the address it received the request from to
-    X-Forwarded-For, and anything to the left of what our own proxies added
-    was written by the client, so it can be forged. With N trusted proxies the
-    client is therefore the Nth entry from the right, never the first.
-    """
-    if trusted_proxies <= 0:
-        return socket_address
-    hops = [part.strip() for part in forwarded_for.split(",") if part.strip()]
-    if len(hops) < trusted_proxies:
-        return socket_address  # not sent through the expected proxies
-    return hops[-trusted_proxies]
+    allow_private: bool = False  # set by `indexa --allow-private`, to audit local dev servers
+    default_max_pages: int = 100
+    max_pages_limit: int = 5000
+    max_concurrent_audits: int = 2
+    audit_timeout: float = 1800.0
+    static_dir: Path | None = field(default_factory=lambda: PACKAGED_UI)
 
 
 # -- request bodies -------------------------------------------------------------
@@ -113,6 +98,10 @@ class SchemaBody(BaseModel):
 
 class PageSpeedBody(UrlBody):
     strategy: str = Field(default="mobile", pattern="^(mobile|desktop)$")
+
+
+class KeyBody(BaseModel):
+    key: str = Field(min_length=8, max_length=1000)
 
 
 # -- helpers --------------------------------------------------------------------
@@ -170,55 +159,78 @@ def _jsonld_result(blocks: list[tuple[Any, str | None]]) -> list[dict[str, Any]]
     return out
 
 
-def create_app(settings: ServerSettings | None = None, *, transport=None, pagespeed_transport=None) -> FastAPI:
-    """Build the app. ``transport`` replaces the network layer in tests."""
+def hostname(host_header: str) -> str:
+    """The host part of a Host header, lower-cased, without the port."""
+    host = host_header.strip().lower()
+    if host.startswith("["):
+        return host[: host.find("]") + 1]
+    return host.split(":", 1)[0]
+
+
+_UI_MISSING = """<!doctype html><meta charset="utf-8"><title>Indexa</title>
+<body style="font-family:system-ui;max-width:40rem;margin:4rem auto;line-height:1.5">
+<h1>Indexa is running, but its interface isn't built</h1>
+<p>This happens when Indexa is installed from a source checkout. Build the interface once:</p>
+<pre>cd apps/web
+npm install
+npm run build</pre>
+<p>Then restart <code>indexa</code>. The command-line tools (<code>indexa audit</code>) work without it.</p>
+</body>"""
+
+
+def create_app(
+    settings: ServerSettings | None = None,
+    *,
+    transport=None,
+    pagespeed_transport=None,
+    provider_transport=None,
+) -> FastAPI:
+    """Build the app. The ``*_transport`` arguments replace network layers in tests."""
     settings = settings or ServerSettings()
-    policy = SafetyPolicy()  # never relaxed for network-facing deployments
-    limiter = RateLimiter({"audit": (settings.audits_per_hour, 3600.0), "tool": (settings.tools_per_hour, 3600.0)})
+    policy = SafetyPolicy(allow_private=settings.allow_private)
     audit_slots = asyncio.Semaphore(settings.max_concurrent_audits)
+    openrouter_flows = PendingFlows()
 
-    app = FastAPI(
-        title="indexa API",
-        version=__version__,
-        description="Website audit and AI-readiness tools. Same engine as the indexa CLI.",
-    )
-    if settings.cors_origins:
-        app.add_middleware(
-            CORSMiddleware, allow_origins=settings.cors_origins, allow_methods=["GET", "POST"], allow_headers=["*"]
-        )
+    app = FastAPI(title="Indexa", version=__version__, docs_url=None, redoc_url=None, openapi_url=None)
 
-    def client_id(request: Request) -> str:
-        socket = request.client.host if request.client else "unknown"
-        return client_address(request.headers.get("x-forwarded-for", ""), socket, settings.trusted_proxies)
-
-    def throttle(request: Request, bucket: str) -> None:
-        retry = limiter.check(bucket, client_id(request))
-        if retry is not None:
-            raise HTTPException(
-                429, detail=f"Rate limit reached. Try again in {int(retry) + 1} seconds.",
-                headers={"Retry-After": str(int(retry) + 1)},
-            )
+    @app.middleware("http")
+    async def local_only(request: Request, call_next):
+        if hostname(request.headers.get("host", "")) not in LOCAL_HOSTNAMES:
+            return PlainTextResponse("Indexa only answers requests addressed to localhost.", status_code=403)
+        if (
+            request.method not in ("GET", "HEAD", "OPTIONS")
+            and request.url.path.startswith("/api/")
+            and request.headers.get(CLIENT_HEADER) != "1"
+        ):
+            return JSONResponse({"detail": "Missing X-Indexa header."}, status_code=403)
+        return await call_next(request)
 
     def target(url: str) -> str:
         try:
             return validate_url(url, policy, assume_scheme=True)
-        except (InvalidURLError, UnsafeTargetError) as exc:
+        except UnsafeTargetError as exc:
+            hint = "" if settings.allow_private else " To check a local development server, start Indexa with `indexa --allow-private`."
+            raise HTTPException(400, detail=f"{exc}.{hint}") from exc
+        except InvalidURLError as exc:
             raise HTTPException(400, detail=str(exc)) from exc
 
     def fetcher() -> Fetcher:
         return Fetcher(policy, user_agent=DEFAULT_USER_AGENT, timeout=15.0, concurrency=4, transport=transport)
 
+    # -- app information ---------------------------------------------------------
+
     @app.get("/api/health")
     async def health():
         return {"status": "ok", "version": __version__}
 
-    @app.get("/api/limits")
-    async def limits():
+    @app.get("/api/status")
+    async def status():
         return {
-            "max_pages": settings.max_pages,
-            "audits_per_hour": settings.audits_per_hour,
-            "tools_per_hour": settings.tools_per_hour,
-            "pagespeed": bool(settings.pagespeed_api_key),
+            "version": __version__,
+            "allow_private": settings.allow_private,
+            "default_max_pages": settings.default_max_pages,
+            "max_pages_limit": settings.max_pages_limit,
+            "pagespeed_connected": credentials.get("pagespeed").connected,
         }
 
     @app.get("/api/rules")
@@ -243,20 +255,19 @@ def create_app(settings: ServerSettings | None = None, *, transport=None, pagesp
             for c in SEARCH_CRAWLERS + AI_CRAWLERS
         ]
 
+    # -- tools -------------------------------------------------------------------
+
     @app.post("/api/audit")
-    async def run_audit(body: AuditBody, request: Request):
-        """Full website audit. Pages are capped at the server's anonymous limit."""
+    async def run_audit(body: AuditBody):
+        """Full website audit."""
         url = target(body.url)
-        throttle(request, "audit")
-        max_pages = min(body.max_pages or settings.max_pages, settings.max_pages)
+        max_pages = min(body.max_pages or settings.default_max_pages, settings.max_pages_limit)
         return await _audit(url, CrawlLimits(max_pages=max_pages))
 
     @app.post("/api/tools/page")
-    async def page_check(body: UrlBody, request: Request):
+    async def page_check(body: UrlBody):
         """Audit a single page (no crawl beyond it, no sitemaps)."""
-        url = target(body.url)
-        throttle(request, "tool")
-        return await _audit(url, CrawlLimits(max_pages=1, use_sitemaps=False))
+        return await _audit(target(body.url), CrawlLimits(max_pages=1, use_sitemaps=False))
 
     async def _audit(url: str, limits: CrawlLimits) -> dict[str, Any]:
         async with audit_slots:
@@ -273,10 +284,9 @@ def create_app(settings: ServerSettings | None = None, *, transport=None, pagesp
                 raise HTTPException(422, detail=str(exc)) from exc
 
     @app.post("/api/tools/robots")
-    async def robots_check(body: UrlBody, request: Request):
+    async def robots_check(body: UrlBody):
         """Fetch a site's robots.txt and show which crawlers may reach the URL."""
         url = target(body.url)
-        throttle(request, "tool")
         async with fetcher() as f:
             info = await fetch_robots(f, origin_of(url))
         return {
@@ -292,11 +302,9 @@ def create_app(settings: ServerSettings | None = None, *, transport=None, pagesp
         }
 
     @app.post("/api/tools/robots-test")
-    async def robots_test(body: RobotsTestBody, request: Request):
+    async def robots_test(body: RobotsTestBody):
         """Test pasted robots.txt rules against a URL. Makes no network requests."""
-        throttle(request, "tool")
-        # Nothing is fetched, so only the URL's syntax matters: testing rules for
-        # localhost or an intranet address is legitimate here.
+        # Nothing is fetched, so only the URL's syntax matters.
         try:
             url = validate_url(body.url, _SYNTAX_ONLY, assume_scheme=True)
         except (InvalidURLError, UnsafeTargetError) as exc:
@@ -320,10 +328,9 @@ def create_app(settings: ServerSettings | None = None, *, transport=None, pagesp
         return {"checked_url": url, **_robots_summary(parsed), "crawlers": rows}
 
     @app.post("/api/tools/sitemap")
-    async def sitemap_check(body: UrlBody, request: Request):
+    async def sitemap_check(body: UrlBody):
         """Discover and validate a site's sitemaps."""
         url = target(body.url)
-        throttle(request, "tool")
         async with fetcher() as f:
             origin = origin_of(url)
             robots = await fetch_robots(f, origin)
@@ -348,10 +355,9 @@ def create_app(settings: ServerSettings | None = None, *, transport=None, pagesp
         }
 
     @app.post("/api/tools/llms-txt")
-    async def llms_txt_check(body: UrlBody, request: Request):
+    async def llms_txt_check(body: UrlBody):
         """Fetch /llms.txt and check it against the llmstxt.org proposal."""
         url = target(body.url)
-        throttle(request, "tool")
         async with fetcher() as f:
             resource = await fetch_text(f, f"{origin_of(url)}/llms.txt", max_bytes=256 * 1024)
         return {
@@ -365,9 +371,8 @@ def create_app(settings: ServerSettings | None = None, *, transport=None, pagesp
         }
 
     @app.post("/api/tools/schema")
-    async def schema_check(body: SchemaBody, request: Request):
+    async def schema_check(body: SchemaBody):
         """Check JSON-LD from a page URL or pasted code."""
-        throttle(request, "tool")
         if body.jsonld:
             try:
                 blocks = [(json.loads(body.jsonld), None)]
@@ -391,9 +396,8 @@ def create_app(settings: ServerSettings | None = None, *, transport=None, pagesp
         }
 
     @app.post("/api/render/markdown", response_class=PlainTextResponse)
-    async def render_markdown(report: dict[str, Any], request: Request):
+    async def render_markdown(report: dict[str, Any]):
         """Render a JSON audit report as Markdown with the CLI's renderer."""
-        throttle(request, "tool")
         if report.get("report_type") != "website-audit" or not str(report.get("schema_version", "")).startswith("1."):
             raise HTTPException(400, detail="Not a version 1 website-audit report.")
         try:
@@ -402,10 +406,125 @@ def create_app(settings: ServerSettings | None = None, *, transport=None, pagesp
             raise HTTPException(400, detail="The report is missing required fields.") from exc
 
     @app.post("/api/tools/pagespeed")
-    async def pagespeed(body: PageSpeedBody, request: Request):
+    async def pagespeed(body: PageSpeedBody):
         """Core Web Vitals (CrUX field data) and Lighthouse lab data via PageSpeed Insights."""
         url = target(body.url)
-        throttle(request, "audit")
-        return await run_pagespeed(url, body.strategy, settings.pagespeed_api_key, transport=pagespeed_transport)
+        key = credentials.get("pagespeed").key
+        return await run_pagespeed(url, body.strategy, key, transport=pagespeed_transport)
+
+    # -- connections (AI providers and keyed services) ---------------------------
+
+    async def connection_row(provider_id: str) -> dict[str, Any]:
+        provider = PROVIDERS[provider_id]
+        credential = credentials.get(provider_id)
+        row = {
+            "id": provider.id,
+            "name": provider.name,
+            "kind": provider.kind,
+            "note": provider.note,
+            "key_url": provider.key_url,
+            "needs_key": provider.needs_key,
+            "sign_in": provider.sign_in,
+            "env_vars": list(provider.env_vars),
+            "connected": credential.connected,
+            "source": credential.source,
+            "description": credential.describe(),
+        }
+        if not provider.needs_key:
+            result = await check(provider_id, None, transport=provider_transport)
+            row.update(connected=result.ok, description=result.message)
+        return row
+
+    def provider_or_404(provider_id: str):
+        if provider_id not in PROVIDERS:
+            raise HTTPException(404, detail=f"Unknown provider {provider_id!r}.")
+        return PROVIDERS[provider_id]
+
+    @app.get("/api/connections")
+    async def connections():
+        return await asyncio.gather(*(connection_row(p) for p in PROVIDERS))
+
+    @app.post("/api/connections/{provider_id}")
+    async def connect(provider_id: str, body: KeyBody):
+        """Check a pasted key, then keep it in the OS credential store."""
+        provider = provider_or_404(provider_id)
+        if not provider.needs_key:
+            raise HTTPException(400, detail=f"{provider.name} doesn't use a key.")
+        key = body.key.strip()
+        if any(ch.isspace() for ch in key):
+            raise HTTPException(400, detail="That doesn't look like a key: it contains spaces or line breaks.")
+        result = await check(provider_id, key, transport=provider_transport)
+        if not result.ok:
+            raise HTTPException(400, detail=result.message)
+        try:
+            credentials.store_key(provider_id, key)
+        except credentials.CredentialStoreError as exc:
+            raise HTTPException(500, detail=str(exc)) from exc
+        return {**await connection_row(provider_id), "message": result.message}
+
+    @app.post("/api/connections/{provider_id}/sign-in")
+    async def connect_with_sign_in(provider_id: str):
+        """Use the Anthropic CLI sign-in (`ant auth login`) instead of a key."""
+        provider = provider_or_404(provider_id)
+        if provider.sign_in != "ant":
+            raise HTTPException(400, detail=f"{provider.name} has no command-line sign-in.")
+        result = await check(provider_id, None, transport=provider_transport)
+        if not result.ok:
+            raise HTTPException(400, detail=result.message)
+        credentials.use_sign_in(provider_id)
+        return {**await connection_row(provider_id), "message": result.message}
+
+    @app.post("/api/connections/{provider_id}/test")
+    async def test_connection(provider_id: str):
+        provider = provider_or_404(provider_id)
+        credential = credentials.get(provider_id)
+        if provider.needs_key and not credential.connected:
+            raise HTTPException(400, detail=f"{provider.name} isn't connected.")
+        result = await check(provider_id, credential.key, transport=provider_transport)
+        return {"ok": result.ok, "message": result.message}
+
+    @app.delete("/api/connections/{provider_id}")
+    async def disconnect(provider_id: str):
+        provider = provider_or_404(provider_id)
+        try:
+            credentials.delete(provider_id)
+        except credentials.CredentialStoreError as exc:
+            raise HTTPException(500, detail=str(exc)) from exc
+        row = await connection_row(provider_id)
+        if row["source"] and row["source"].startswith("env:"):
+            row["message"] = f"Still connected through the {row['source'][4:]} environment variable; remove it there."
+        else:
+            row["message"] = f"Disconnected {provider.name}."
+        return row
+
+    @app.get("/api/connect/openrouter/start")
+    async def openrouter_start(request: Request):
+        """Begin the OpenRouter browser sign-in. OpenRouter documents localhost callbacks on any port."""
+        flow = openrouter_flows.start()
+        port = request.url.port or 80
+        callback = f"http://localhost:{port}/api/connect/openrouter/callback"
+        return RedirectResponse(flow.authorize_url(callback), status_code=307)
+
+    @app.get("/api/connect/openrouter/callback")
+    async def openrouter_callback(code: str | None = None, state: str | None = None):
+        try:
+            if not code:
+                raise OpenRouterError("OpenRouter didn't return a sign-in code (was access denied?).")
+            flow = openrouter_flows.finish(state)
+            key = await exchange(code, flow, transport=provider_transport)
+            credentials.store_key("openrouter", key)
+        except (OpenRouterError, credentials.CredentialStoreError) as exc:
+            return RedirectResponse(f"/settings/?error={quote(str(exc))}", status_code=303)
+        return RedirectResponse("/settings/?connected=openrouter", status_code=303)
+
+    # -- the interface -----------------------------------------------------------
+
+    if settings.static_dir and (settings.static_dir / "index.html").is_file():
+        app.mount("/", StaticFiles(directory=settings.static_dir, html=True), name="ui")
+    else:
+
+        @app.get("/", response_class=HTMLResponse)
+        async def ui_missing():
+            return _UI_MISSING
 
     return app

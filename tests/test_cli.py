@@ -76,7 +76,8 @@ def test_config_never_prints_secrets(monkeypatch, capsys):
     monkeypatch.setenv("PAGESPEED_API_KEY", "SECRET123")
     assert main(["config"]) == 0
     out = capsys.readouterr().out
-    assert "SECRET123" not in out and "set via PAGESPEED_API_KEY" in out
+    assert "SECRET123" not in out
+    assert "from the PAGESPEED_API_KEY environment variable" in out
 
 
 def test_rules_command(capsys):

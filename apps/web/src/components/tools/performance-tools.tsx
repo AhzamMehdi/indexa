@@ -1,10 +1,12 @@
 "use client";
 
+import Link from "next/link";
 import { useCallback, useState } from "react";
 import { UrlForm, rememberUrl, useRun } from "@/components/tools/shared";
 import { Badge, ErrorNote, Field, Loading, Panel, inputClass } from "@/components/ui";
 import { api } from "@/lib/api";
 import { addRecent } from "@/lib/storage";
+import { useStatus } from "@/lib/useStatus";
 
 type Metric = { p75: number; unit: "ms" | "score"; category: "good" | "needs_improvement" | "poor" | "unknown" };
 type PageSpeed = {
@@ -39,6 +41,7 @@ const TONE = { good: "good", needs_improvement: "warning", poor: "error", unknow
 export function CoreWebVitals() {
   const [strategy, setStrategy] = useState("mobile");
   const [state, run] = useRun<PageSpeed>();
+  const status = useStatus();
   const submit = useCallback(
     (url: string) => {
       rememberUrl(url);
@@ -64,6 +67,16 @@ export function CoreWebVitals() {
       </div>
       <p className="text-sm text-neutral-500">
         Uses Google PageSpeed Insights, so your URL is sent to Google. A run takes 15–60 seconds.
+        {status && !status.pagespeed_connected && (
+          <>
+            {" "}
+            Google&apos;s shared quota often runs out:{" "}
+            <Link href="/settings" className="underline">
+              add your own free PageSpeed key
+            </Link>{" "}
+            for reliable results.
+          </>
+        )}
       </p>
       {state.status === "loading" && <Loading label="Running Lighthouse and reading Chrome UX Report data…" />}
       {state.status === "error" && <ErrorNote message={state.error} />}

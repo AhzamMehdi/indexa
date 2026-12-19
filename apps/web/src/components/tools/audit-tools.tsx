@@ -1,43 +1,62 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import { AuditReportView } from "@/components/tools/AuditReportView";
 import { UrlForm, rememberUrl, useRun } from "@/components/tools/shared";
-import { ErrorNote, Loading, Panel } from "@/components/ui";
+import { ErrorNote, Field, Loading, Panel, inputClass } from "@/components/ui";
 import { api } from "@/lib/api";
 import { addRecent } from "@/lib/storage";
 import type { AuditReport } from "@/lib/types";
+import { useStatus } from "@/lib/useStatus";
 
 export function WebsiteAudit() {
   const [state, run] = useRun<AuditReport>();
-  const [maxPages, setMaxPages] = useState<number | null>(null);
-
-  useEffect(() => {
-    api<{ max_pages: number }>("/limits")
-      .then((limits) => setMaxPages(limits.max_pages))
-      .catch(() => setMaxPages(null));
-  }, []);
+  const status = useStatus();
+  const [maxPages, setMaxPages] = useState("");
+  // The submit callback reads the latest value through a ref, so typing doesn't
+  // re-create it (which would re-run the ?url= auto-start).
+  const maxPagesRef = useRef("");
 
   const submit = useCallback(
     (url: string) => {
       rememberUrl(url);
       run(async () => {
-        const report = await api<AuditReport>("/audit", { url });
+        const limit = Number.parseInt(maxPagesRef.current, 10);
+        const report = await api<AuditReport>("/audit", { url, max_pages: Number.isFinite(limit) ? limit : undefined });
         addRecent("website-audit", url);
         return report;
       });
     },
     [run],
   );
+  const placeholder = String(status?.default_max_pages ?? 100);
 
   return (
     <div className="space-y-6">
-      <UrlForm onSubmit={submit} busy={state.status === "loading"} action="Audit website" />
+      <div className="grid gap-3 sm:grid-cols-[1fr_9rem] sm:items-end">
+        <UrlForm onSubmit={submit} busy={state.status === "loading"} action="Audit website" />
+        <Field label="Max pages">
+          <input
+            type="number"
+            min={1}
+            max={status?.max_pages_limit ?? 5000}
+            inputMode="numeric"
+            value={maxPages}
+            placeholder={placeholder}
+            onChange={(event) => {
+              maxPagesRef.current = event.target.value;
+              setMaxPages(event.target.value);
+            }}
+            className={inputClass}
+          />
+        </Field>
+      </div>
       <p className="text-sm text-neutral-500">
-        Crawls up to {maxPages ?? "20"} pages, following links and your sitemap. For bigger sites, run{" "}
-        <code>indexa audit</code> from the command line.
+        Follows links and your sitemap, up to {maxPages || placeholder} pages
+        {status ? ` (at most ${status.max_pages_limit.toLocaleString()})` : ""}. Bigger crawls take longer: about a
+        minute per few hundred pages, depending on the site.
       </p>
-      {state.status === "loading" && <Loading label="Crawling the site. This usually takes 5–30 seconds…" />}
+      {state.status === "loading" && <Loading label="Crawling the site…" />}
       {state.status === "error" && <ErrorNote message={state.error} />}
       {state.status === "done" && <AuditReportView report={state.data} />}
     </div>

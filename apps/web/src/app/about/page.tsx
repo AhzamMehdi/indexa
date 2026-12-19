@@ -1,11 +1,7 @@
 import type { Metadata } from "next";
-import { SITE_NAME, pageMetadata } from "@/lib/site";
+import { SITE_NAME } from "@/lib/site";
 
-export const metadata: Metadata = pageMetadata({
-  title: "About and privacy",
-  description: "What this project is, how it handles the URLs you check, and how to run it yourself.",
-  path: "/about",
-});
+export const metadata: Metadata = { title: "About and privacy" };
 
 export default function AboutPage() {
   return (
@@ -13,8 +9,9 @@ export default function AboutPage() {
       <h1 className="text-3xl font-bold">About {SITE_NAME}</h1>
       <p>
         {SITE_NAME} is an open-source toolkit for understanding how your website is discovered, both by traditional
-        search engines and by AI systems that answer questions and cite sources. This site is the free web interface.
-        The same engine runs as a command-line tool for developers and CI pipelines.
+        search engines and by AI systems that answer questions and cite sources. It runs on your own computer: the{" "}
+        <code>indexa</code> command starts it and opens this page, and the same engine works from the command line for
+        scripts and CI pipelines.
       </p>
 
       <h2 className="text-xl font-semibold">How the checks work</h2>
@@ -26,26 +23,35 @@ export default function AboutPage() {
 
       <h2 className="text-xl font-semibold">Privacy</h2>
       <ul className="list-disc space-y-2 pl-5">
-        <li>No accounts, and no tracking cookies.</li>
+        <li>No accounts, no tracking, and no server of ours: everything runs on this computer.</li>
         <li>
-          Tools that check a live URL fetch it from our server, identifying themselves as{" "}
-          <code>IndexaBot</code>. The URL you enter is always fetched. When the website audit follows links beyond
-          it, it obeys robots.txt. Reports are returned to you and not stored.
+          Tools that visit a site fetch it from your computer, identifying themselves as <code>IndexaBot</code>. The URL
+          you enter is always fetched. When the website audit follows links beyond it, it obeys robots.txt.
         </li>
-        <li>Generators run entirely in your browser.</li>
-        <li>Favourites and recent checks are saved in your browser&apos;s local storage only.</li>
         <li>
-          Only public addresses can be checked. Private networks, localhost and cloud metadata addresses are refused.
+          Indexa only answers requests addressed to <code>localhost</code>, so other devices and websites you visit
+          can&apos;t use it.
         </li>
+        <li>
+          Local and private-network addresses are refused unless you start Indexa with{" "}
+          <code>indexa --allow-private</code>.
+        </li>
+        <li>
+          AI keys are stored in your system&apos;s credential store (Windows Credential Manager, macOS Keychain, or your
+          Linux keyring) and never shown to this page. Requests to an AI provider go directly from your computer to
+          that provider.
+        </li>
+        <li>Favourites and recent checks are saved in this browser&apos;s local storage.</li>
       </ul>
 
-      <h2 className="text-xl font-semibold">Run it yourself</h2>
+      <h2 className="text-xl font-semibold">Commands</h2>
       <pre className="overflow-x-auto rounded-md bg-neutral-950 p-3 text-sm text-neutral-100">
-        {`pip install -e ".[web]"     # from the repository root
-indexa serve              # API on http://127.0.0.1:8000
-cd apps/web && npm run dev  # this site on http://localhost:3000
-
-indexa audit example.com  # or just use the CLI`}
+        {`indexa                      # open this app
+indexa --allow-private      # ...and allow checking localhost and private networks
+indexa audit example.com    # audit from the command line
+indexa connect              # connect an AI provider
+indexa connections          # see what's connected
+indexa --help               # everything else`}
       </pre>
       <p>Licensed under AGPL-3.0-or-later.</p>
     </article>

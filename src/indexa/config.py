@@ -1,8 +1,9 @@
 """Configuration: defaults < config file < environment < command-line flags.
 
 The config file is TOML, read from ``--config`` or ``./indexa.toml``.
-Secrets are read from environment variables only and never from the config
-file, so a config file can be committed safely.
+Secrets never come from the config file, so it can be committed safely: keys
+are read from environment variables or the OS credential store
+(``indexa connect``).
 """
 
 from __future__ import annotations
@@ -52,7 +53,9 @@ class Settings:
 
     @property
     def pagespeed_api_key(self) -> str | None:
-        return os.environ.get(PAGESPEED_KEY_ENV) or None
+        from indexa.ai import credentials
+
+        return credentials.get("pagespeed").key
 
     def pagespeed_strategies(self) -> list[str]:
         if not self.pagespeed.enabled:
@@ -65,9 +68,16 @@ class Settings:
             "audit": vars(self.audit),
             "pagespeed": {
                 **vars(self.pagespeed),
-                "api_key": f"set via {PAGESPEED_KEY_ENV}" if self.pagespeed_api_key else "not set",
+                "api_key": _pagespeed_key_display(),
             },
         }
+
+
+def _pagespeed_key_display() -> str:
+    from indexa.ai import credentials
+
+    credential = credentials.get("pagespeed")
+    return credential.describe() if credential.connected else "not set (run `indexa connect pagespeed`)"
 
 
 _SCHEMA: dict[str, dict[str, type | tuple[type, ...]]] = {

@@ -1,30 +1,30 @@
-# indexa web
+# Indexa interface
 
-The free web interface: a hub of SEO and AI-visibility tools built on the indexa engine. It's a Next.js 16 app (App Router, Cache Components, Tailwind 4). Every check runs in the Python API (`indexa serve`), so the web app contains no audit logic of its own. The styling is a deliberately plain placeholder.
+The browser interface that `indexa` opens: a hub of SEO and AI-visibility tools built on the Indexa engine. It's a Next.js 16 app (App Router, Tailwind 4) built as a static export and served by Indexa's local server, next to its API. Every check runs in the Python engine, so this app contains no audit logic of its own. The styling is a deliberately plain placeholder.
 
-## Run locally
+## Build
+
+```bash
+npm install
+npm run build      # static export to out/, then copied to ../../src/indexa/ui/static
+```
+
+Restart `indexa` to serve the new build.
+
+## Develop with hot reload
 
 ```bash
 # terminal 1, from the repository root
-pip install -e ".[web]"
-indexa serve                 # API on http://127.0.0.1:8000
+indexa --no-browser          # server on http://localhost:8484
 
 # terminal 2
 cd apps/web
-npm install
-npm run dev                    # site on http://localhost:3000
+npm run dev                  # interface on http://localhost:3000
 ```
 
-In development, `next.config.ts` rewrites `/api/*` to the API, so the browser only ever talks to one origin.
+In development, `next.config.ts` proxies `/api/*` to `INDEXA_API_URL` (default `http://localhost:8484`). Copy `.env.example` to `.env.local` to change it.
 
-## Configuration
-
-Copy `.env.example` to `.env.local`. Both values are read at build time:
-
-| Variable | Default | Used for |
-|---|---|---|
-| `SITE_URL` | `http://localhost:3000` | Canonical URLs, sitemap, robots.txt, llms.txt and social cards |
-| `INDEXA_API_URL` | `http://127.0.0.1:8000` | Where `/api/*` is rewritten to |
+The OpenRouter sign-in returns to the Indexa server, not the dev server, so test it against a build.
 
 ## Where things live
 
@@ -32,9 +32,10 @@ Copy `.env.example` to `.env.local`. Both values are read at build time:
 |---|---|
 | `src/lib/tools.ts` | The tool catalogue: names, categories and privacy labels |
 | `src/components/tools/` | One component per tool, registered in `index.tsx` |
+| `src/components/Settings.tsx` | AI provider and service connections |
 | `src/components/ui.tsx` | Shared building blocks and class names. Restyle here first. |
-| `src/app/` | Home, `/tools`, `/tools/[slug]`, `/about`, plus `robots.ts`, `sitemap.ts`, `llms.txt` and the social image |
-| `src/proxy.ts` | Returns a real 404 for unknown `/tools/<slug>` URLs |
+| `src/lib/api.ts` | Calls to the local server, with the `X-Indexa` header it requires |
 | `src/lib/storage.ts` | Favourites and recent checks, kept in `localStorage` |
+| `scripts/copy-to-package.mjs` | Copies the build into the Python package |
 
-To add a tool, see [CONTRIBUTING.md](../../CONTRIBUTING.md#adding-a-web-tool).
+To add a tool, see [CONTRIBUTING.md](../../CONTRIBUTING.md#adding-a-tool-to-the-app).

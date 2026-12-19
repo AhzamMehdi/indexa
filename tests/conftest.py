@@ -5,12 +5,53 @@ import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import httpx
+import keyring
 import pytest
+from keyring.backend import KeyringBackend
+from keyring.errors import PasswordDeleteError
 
+from indexa.ai.providers import PROVIDERS
 from indexa.api import audit
 from indexa.crawler.crawler import CrawlLimits
 
 BASE = "https://example.test"
+
+
+class MemoryKeyring(KeyringBackend):
+    """Stands in for the OS credential store so tests never touch the real one."""
+
+    priority = 1
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.items: dict[tuple[str, str], str] = {}
+
+    def get_password(self, service, username):
+        return self.items.get((service, username))
+
+    def set_password(self, service, username, password):
+        self.items[(service, username)] = password
+
+    def delete_password(self, service, username):
+        if (service, username) not in self.items:
+            raise PasswordDeleteError("not found")
+        del self.items[(service, username)]
+
+
+@pytest.fixture(autouse=True)
+def isolated_credentials(monkeypatch, tmp_path) -> MemoryKeyring:
+    """Every test: an empty in-memory keyring, a temporary settings folder, and
+    none of the user's provider environment variables or Ollama."""
+    store = MemoryKeyring()
+    previous = keyring.get_keyring()
+    keyring.set_keyring(store)
+    monkeypatch.setenv("INDEXA_HOME", str(tmp_path / "indexa-home"))
+    for provider in PROVIDERS.values():
+        for var in provider.env_vars:
+            monkeypatch.delenv(var, raising=False)
+    monkeypatch.setenv("OLLAMA_HOST", "127.0.0.1:9")  # discard port: never a real Ollama
+    yield store
+    keyring.set_keyring(previous)
 FILLER = (
     "This page explains our services in plain language so that visitors, search engines and AI systems can "
     "understand what we offer, who it is for, where we operate and how to get in touch with the team today."

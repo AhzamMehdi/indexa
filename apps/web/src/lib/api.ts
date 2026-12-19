@@ -1,4 +1,5 @@
-// Client for the indexa Python API, reached through the /api rewrite in next.config.ts.
+// Client for the local Indexa server that serves this page (or, in `npm run dev`,
+// the one /api/* is proxied to).
 
 export class ApiError extends Error {
   constructor(
@@ -9,15 +10,26 @@ export class ApiError extends Error {
   }
 }
 
-const UNREACHABLE =
-  "Couldn't reach the indexa API. If you're running this locally, start it with `indexa serve`.";
+const UNREACHABLE = "Couldn't reach Indexa. Is `indexa` still running in your terminal?";
 
-export async function api<T>(path: string, body?: unknown): Promise<T> {
+type Method = "GET" | "POST" | "DELETE";
+
+/**
+ * Calls /api{path}. With a body (or a non-GET method) it sends the X-Indexa
+ * header, which the server requires for anything that changes state: other
+ * websites open in the browser can't add it.
+ */
+export async function api<T>(path: string, body?: unknown, method?: Method): Promise<T> {
+  const verb: Method = method ?? (body === undefined ? "GET" : "POST");
+  const headers: Record<string, string> = {};
+  if (verb !== "GET") headers["x-indexa"] = "1";
+  if (body !== undefined) headers["content-type"] = "application/json";
+
   let response: Response;
   try {
     response = await fetch(`/api${path}`, {
-      method: body === undefined ? "GET" : "POST",
-      headers: body === undefined ? undefined : { "content-type": "application/json" },
+      method: verb,
+      headers,
       body: body === undefined ? undefined : JSON.stringify(body),
     });
   } catch {
@@ -27,7 +39,7 @@ export async function api<T>(path: string, body?: unknown): Promise<T> {
   const type = response.headers.get("content-type") ?? "";
   if (!response.ok) {
     if (!type.includes("application/json")) {
-      // The Next.js proxy answers 500 with an HTML/text page when the API is down.
+      // The dev proxy answers 500 with an HTML page when Indexa isn't running.
       throw new ApiError(response.status >= 500 ? UNREACHABLE : `Request failed (${response.status}).`, response.status);
     }
     const data = await response.json().catch(() => null);
@@ -42,3 +54,11 @@ export async function api<T>(path: string, body?: unknown): Promise<T> {
   }
   return (type.includes("application/json") ? response.json() : response.text()) as Promise<T>;
 }
+
+export type Status = {
+  version: string;
+  allow_private: boolean;
+  default_max_pages: number;
+  max_pages_limit: number;
+  pagespeed_connected: boolean;
+};

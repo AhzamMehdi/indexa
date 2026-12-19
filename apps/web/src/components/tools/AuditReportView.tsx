@@ -66,7 +66,7 @@ export function AuditReportView({ report, showPages = true }: { report: AuditRep
         {summary.truncated && (
           <p className="mt-3 text-sm text-neutral-500">
             The crawl stopped at {report.provenance.settings.max_pages} pages, so site-wide checks cover only those
-            pages. Use the CLI for larger sites.
+            pages. Raise “Max pages” to check more.
           </p>
         )}
       </Panel>

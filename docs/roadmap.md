@@ -24,32 +24,36 @@ Tracks the v0 requirements from the product requirements document (IDs `V0-xxx`)
 | V0-016 | Findings engine | Done: rule ID, severity, evidence, recommendation, stable fingerprint |
 | V0-017 | JSON reports | Done: versioned JSON Schema |
 | V0-018 | Markdown reports | Done |
-| V0-030 | CLI configuration | Done for auditing; provider settings arrive with phase 2 |
+| V0-030 | CLI configuration | Done for auditing and provider connections (`indexa connect`) |
 | V0-031 | Documentation | Done for auditing |
-| V0-032 | Automated tests | Done for crawler, parsers, rules, reports, CLI and API |
+| V0-032 | Automated tests | Done for crawler, parsers, rules, reports, CLI, local server and connections |
 
-## Web interface (done, placeholder styling)
+## Local app (done, placeholder styling)
 
-A free tools hub in `apps/web` (Next.js), laid out like a typical online tools directory: search, categories, favourites and recent checks. It runs on the API in `src/indexa/server`, which reuses the engine's own functions.
+`indexa` starts a server on 127.0.0.1 and opens a tools hub in the browser, laid out like a typical online tools directory: search, categories, favourites and recent checks. The interface (`apps/web`, Next.js) is a static export bundled into the Python package; the server (`src/indexa/server`) calls the engine's own functions.
 
 | Tool | Runs | Engine |
 |---|---|---|
-| Website audit, single-page check | API | `audit_async` |
-| robots.txt checker, AI crawler access | API | `fetch_robots`, RFC 9309 matcher |
-| robots.txt tester | API (no fetch) | RFC 9309 matcher |
-| Sitemap validator | API | `load_sitemaps` |
-| llms.txt validator | API | `llms_txt_problems` |
-| Structured data checker | API | `missing_required_properties` |
-| Core Web Vitals | API | PageSpeed Insights (needs `PAGESPEED_API_KEY` for a reliable quota) |
+| Website audit (up to 5,000 pages), single-page check | Server | `audit_async` |
+| robots.txt checker, AI crawler access | Server | `fetch_robots`, RFC 9309 matcher |
+| robots.txt tester | Server (no fetch) | RFC 9309 matcher |
+| Sitemap validator | Server | `load_sitemaps` |
+| llms.txt validator | Server | `llms_txt_problems` |
+| Structured data checker | Server | `missing_required_properties` |
+| Core Web Vitals | Server | PageSpeed Insights (a key from Settings gives a reliable quota) |
 | llms.txt generator, AI crawler rules, snippet preview, Open Graph, structured data generator | Browser | none |
 
-Still to do: final name and visual design, accounts and saved reports (V1), a shared rate-limit store for running more than one API process, and an end-to-end browser test suite.
+## AI connections (done; not yet used by any feature)
+
+Anthropic (`ant auth login` sign-in or API key), OpenAI, Gemini, OpenRouter (browser sign-in with OAuth PKCE, or key) and Ollama, plus a PageSpeed Insights key. Connect from Settings or with `indexa connect`. Keys are checked with one read-only request and stored in the OS credential store via `keyring`; environment variables take priority.
+
+Still to do: final visual design, saved reports, an end-to-end browser test suite, and the release build that bundles the interface into the wheel.
 
 ## Phase 2: intelligence engine (next)
 
 | ID | Requirement |
 |---|---|
-| V0-022 | Provider abstraction with capability profiles (answers, grounding, citations, location, model IDs) |
+| V0-022 | Provider abstraction with capability profiles (answers, grounding, citations, location, model IDs). Credentials and connection checks exist; requests and capability profiles don't yet. |
 | V0-023 | Repeated AI sampling, each sample stored independently |
 | V0-024 | Citation extraction (URLs and domains) |
 | V0-025 | Brand name and alias matching |
@@ -75,6 +79,9 @@ These resolve open questions in the requirements document. They can be revisited
 - **The CLI is distributed with pip**, not npm, so the CLI and engine share one language and one implementation (PRD §8.3).
 - **AGPL-3.0-or-later** (the FSF's recommended form) rather than AGPL-3.0-only.
 - **PageSpeed Insights is opt-in**, because it sends the audited URL to Google.
-- **The API lives in the Python package** (`src/indexa/server`, `indexa serve`), not in a separate `apps/api`, so it can import the engine directly and is tested by the same suite.
-- **The web app has no checks of its own.** Browser-only tools are limited to generators and previews; anything that inspects a site goes through the API.
+- **A local app, not a hosted website.** `indexa` serves the interface on 127.0.0.1, like Jupyter. There's no server of ours, no rate limiting and no accounts; users bring their own AI keys or sign-ins. The server answers only requests addressed to `localhost` (DNS rebinding) and requires an `X-Indexa` header on anything that changes state (cross-site requests).
+- **The server lives in the Python package** (`src/indexa/server`), not in a separate `apps/api`, so it can import the engine directly and is tested by the same suite.
+- **The interface has no checks of its own.** Browser-only tools are limited to generators and previews; anything that inspects a site goes through the server.
+- **Keys live in the OS credential store** (`keyring`), never in Indexa's files. The only thing Indexa writes to its settings folder is whether Anthropic uses the `ant` sign-in.
+- **No ChatGPT or claude.ai subscription sign-in.** Those subscriptions can't be used by third-party apps; Anthropic's `ant auth login` (Claude Console) and OpenRouter's OAuth are the supported sign-ins.
 - **No component library yet.** Plain Tailwind classes, collected in `apps/web/src/components/ui.tsx`, until the visual design is chosen; shadcn/ui can be added then.

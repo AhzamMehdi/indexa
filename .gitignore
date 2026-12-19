@@ -13,3 +13,6 @@ indexa.toml
 report.*
 *.report.json
 .env
+
+# built browser interface (apps/web -> npm run build)
+src/indexa/ui/static/

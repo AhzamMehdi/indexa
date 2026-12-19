@@ -1,12 +1,12 @@
-# indexa
+# Indexa
 
 **An open-source toolkit to understand, improve and measure how your brand gets discovered across search engines and AI.**
 
-> `indexa` is a working name. The final project and package name is still open.
+Indexa runs on your own computer. Type `indexa` and it opens a set of tools in your browser: a full website audit, robots.txt and sitemap checkers, AI crawler access, structured data, snippet previews and more. The same engine works from the command line for scripts and CI.
 
-indexa crawls a website and reports what stops search engines and AI systems from finding, reading and describing it correctly. Every finding comes from a deterministic check with a stable rule ID, evidence and a suggested fix. You don't need an account, an API key or an AI model to use it.
+Every finding comes from a deterministic check with a stable rule ID, evidence and a suggested fix. You don't need an account, an API key or an AI model. When you want AI features, connect your own provider with a key or sign-in.
 
-Illustrative, abridged output:
+Illustrative, abridged command-line output:
 
 ```text
 $ indexa audit shop.example
@@ -24,22 +24,62 @@ Crawlers blocked from the start URL: GPTBot, PerplexityBot
 
 ## Status
 
-This is **v0, phase 1**: the core engine, the **Website Audit** module, the CLI, and a free web tools hub built on the same engine ([apps/web](apps/web)). AI visibility tracking, brand intelligence, AI-generated fixes, experiments and analytics are planned next. See [docs/roadmap.md](docs/roadmap.md).
+This is **v0, phase 1**: the core engine, the **Website Audit** module, the CLI, the local app with 14 tools ([apps/web](apps/web)), and connections to AI providers. Nothing uses those connections yet: AI visibility tracking, brand intelligence, AI-generated fixes, experiments and analytics come next. See [docs/roadmap.md](docs/roadmap.md).
 
 ## Install
 
-Requires Python 3.11 or newer. Until the first release is published, install from source:
+Requires Python 3.11 or newer. Until the first release is published, install from source. A source checkout also needs Node.js once, to build the browser interface; released packages will include it.
 
 ```bash
 git clone <this repository>
 cd indexa
 python -m venv .venv
 . .venv/bin/activate          # Windows: .venv\Scripts\activate
-pip install -e .              # CLI only
-pip install -e ".[web]"       # CLI plus the API server behind the web interface
+pip install -e .
+cd apps/web && npm install && npm run build && cd ../..   # builds the interface into the package
 ```
 
-## Usage
+## Open the app
+
+```bash
+indexa
+```
+
+Indexa starts a small server on `127.0.0.1`, opens `http://localhost:8484` in your browser and prints the address. Press Ctrl+C in the terminal to stop it.
+
+```bash
+indexa --port 9000            # another port (by default the first free one from 8484)
+indexa --no-browser           # don't open a browser window
+indexa --allow-private        # allow checking localhost and private-network sites, e.g. a dev server
+```
+
+The app has 14 tools: the website audit (up to 5,000 pages), a single-page check, robots.txt checker and tester, sitemap validator, AI crawler access, llms.txt validator and generator, AI crawler rules generator, search snippet preview, Open Graph generator, structured data checker and generator, and Core Web Vitals. Favourites and recent checks are kept in your browser.
+
+## Connect AI
+
+Connect providers in the app under **Settings**, or from the terminal:
+
+```bash
+indexa connect                # choose a provider and how to connect
+indexa connect openai         # paste a key (input is hidden)
+indexa connections            # what's connected, and how
+indexa disconnect openai
+```
+
+| Provider | How to connect |
+|---|---|
+| Anthropic (Claude) | Sign in with Anthropic's CLI: run `ant auth login`, then choose "Use my ant sign-in" (or `indexa connect anthropic --sign-in`). It uses a Claude Console account and bills that organization, not a claude.ai plan. Or paste an API key. |
+| OpenAI | Paste an API key |
+| Google Gemini | Paste a Google AI Studio key |
+| OpenRouter | Sign in with your browser, or paste a key |
+| Ollama | Nothing: start Ollama and Indexa finds it |
+| PageSpeed Insights | Paste a key, for reliable Core Web Vitals results |
+
+Keys are checked with one read-only request, then stored in your operating system's credential store: Windows Credential Manager, macOS Keychain, or Secret Service on Linux. They are never written to Indexa's files, logged or sent to the browser. An environment variable (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY`, `OPENROUTER_API_KEY`, `PAGESPEED_API_KEY`) takes priority over a stored key.
+
+ChatGPT and claude.ai subscriptions can't be used by other apps, so they aren't an option here.
+
+## Command line
 
 ```bash
 indexa audit https://example.com                    # readable summary in the terminal
@@ -90,59 +130,11 @@ The report counts what it measured ("12 pages have no meta description"). It doe
 - run: indexa audit https://staging.example.com --fail-on error -o audit.md
 ```
 
-## Web interface
-
-[apps/web](apps/web) is a free, no-sign-up hub of 14 tools: the full website audit, a single-page check, robots.txt checker and tester, sitemap validator, AI crawler access, llms.txt validator and generator, AI crawler rules generator, search snippet preview, Open Graph generator, structured data checker and generator, and Core Web Vitals. Tools that check a live URL call the API; generators run entirely in the browser. Favourites and recent checks stay in the browser's local storage.
-
-```bash
-indexa serve                       # API on http://127.0.0.1:8000
-cd apps/web && npm install && npm run dev   # site on http://localhost:3000
-```
-
-The API (`indexa serve`) wraps the same engine functions as the CLI. It always uses the strict network policy, which can't be relaxed, and it stores nothing. Anonymous use is capped and rate-limited per client address:
-
-| Variable | Default | Meaning |
-|---|---|---|
-| `INDEXA_MAX_PAGES` | 20 | Page cap for a web audit |
-| `INDEXA_AUDITS_PER_HOUR` | 10 | Audits and PageSpeed runs per client per hour |
-| `INDEXA_TOOLS_PER_HOUR` | 120 | Other tool calls per client per hour |
-| `INDEXA_MAX_CONCURRENT_AUDITS` | 4 | Audits running at once, server-wide |
-| `INDEXA_AUDIT_TIMEOUT` | 90 | Seconds before an audit is abandoned |
-| `INDEXA_TRUST_PROXY` | 0 | Number of reverse proxies in front of the API (see below) |
-| `INDEXA_CORS_ORIGINS` | none | Comma-separated origins allowed to call the API from a browser |
-| `PAGESPEED_API_KEY` | none | Enables the Core Web Vitals tool with your own quota |
-
-### Deploying
-
-Put one reverse proxy in front of both processes. It serves HTTPS and sends `/api/` straight to the API, not through Next.js. For example, with Caddy:
-
-```caddyfile
-tools.example.com {
-    handle /api/* {
-        reverse_proxy 127.0.0.1:8000
-    }
-    handle {
-        reverse_proxy 127.0.0.1:3000
-    }
-}
-```
-
-Then:
-
-- Run the API with `INDEXA_TRUST_PROXY=1`, so rate limits apply to the address your proxy saw.
-- Build the site with `SITE_URL=https://tools.example.com`, which is used for canonical URLs and the sitemap.
-
-Don't send production API traffic through the Next.js `/api` rewrite. It passes a client's own `X-Forwarded-For` header through unchanged and doesn't add the real address. Through that path, all visitors appear to come from the Next.js server and share one rate limit; with `INDEXA_TRUST_PROXY` set, each visitor could pick their own. The rate limiter keeps counts in memory, so run a single API process, or put a shared limit in your proxy.
-
 ## Configuration
 
 Settings come from, in increasing priority: defaults, `indexa.toml` (in the working directory, or `--config FILE`), environment variables, and command-line flags. See [indexa.example.toml](indexa.example.toml).
 
-Secrets are read **only** from environment variables, so config files are safe to commit:
-
-| Variable | Used for |
-|---|---|
-| `PAGESPEED_API_KEY` | PageSpeed Insights. Optional, but the keyless quota is shared and often exhausted. |
+Keys never come from config files, so they're safe to commit. They come from environment variables or the credential store (see [Connect AI](#connect-ai)).
 
 ## The report format
 
@@ -157,8 +149,9 @@ Within version 1, fields may be added but are never removed or renamed.
 
 ## Safety and privacy
 
-- **Nothing is uploaded.** The CLI talks only to the site being audited, plus Google PageSpeed Insights if you pass `--pagespeed`.
-- **The web API keeps nothing.** Reports go back to the browser and aren't stored. The API can't be configured to reach private addresses.
+- **Nothing is uploaded.** Indexa talks only to the site being checked, plus Google PageSpeed Insights when you ask for Core Web Vitals, plus the AI provider you connected when a feature uses it.
+- **The app is only for this computer.** Its server listens on `127.0.0.1` and refuses requests addressed to any host but `localhost`, which stops other websites from reaching it through DNS rebinding. Requests that change anything must carry a custom header that a web page on another site can't add.
+- **Keys stay in the credential store** and are never returned to the browser.
 - **SSRF protection.** Targets must be public. Every redirect is re-validated, and the resolved IP is checked at connect time, which also blocks DNS rebinding. Private networks, loopback, link-local and cloud metadata addresses, and non-web ports are refused unless you pass `--allow-private` for local development.
 - **Polite crawling.** robots.txt is respected by default (`--ignore-robots` is for your own site). Concurrency is capped, and page size, page count, depth and redirects are all bounded.
 - **Untrusted content.** Pages are parsed, never executed. XML is parsed with entity expansion disabled, and gzip sitemaps are decompressed with a size cap.
@@ -185,7 +178,7 @@ npm install
 npm run lint && npm run build
 ```
 
-Tests run without network access except for a local HTTP server on 127.0.0.1. To add an audit rule or a web tool, see [CONTRIBUTING.md](CONTRIBUTING.md).
+Tests run without network access except for a local HTTP server on 127.0.0.1, and use an in-memory credential store. To work on the interface with hot reload, run `indexa --no-browser` and, in `apps/web`, `npm run dev`; see [apps/web/README.md](apps/web/README.md). To add an audit rule or a tool, see [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## License
 

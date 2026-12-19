@@ -9,9 +9,12 @@ export type RunsIn = "live" | "api" | "browser";
 
 /** Privacy labels: short for cards, long for the tool page. */
 export const RUNS_IN: Record<RunsIn, { short: string; long: string }> = {
-  live: { short: "Checks a live URL", long: "Fetches the public URL you enter from our server; results are not stored" },
-  api: { short: "Checked on our server", long: "What you paste is checked on our server; nothing is fetched or stored" },
-  browser: { short: "Runs in your browser", long: "Runs in your browser: nothing is sent anywhere" },
+  live: {
+    short: "Visits the site",
+    long: "Your computer fetches the URL you enter, as a search engine would. Results stay on your computer",
+  },
+  api: { short: "Offline", long: "Checked by Indexa on your computer. Nothing is fetched or sent anywhere" },
+  browser: { short: "Offline", long: "Runs in this page. Nothing is sent anywhere" },
 };
 
 export type Tool = {
