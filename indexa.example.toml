@@ -1,0 +1,18 @@
+# Copy to indexa.toml (read automatically from the working directory) or pass --config.
+# Command-line flags override these values. Secrets never go in this file:
+# set PAGESPEED_API_KEY in the environment instead.
+
+[audit]
+max_pages = 100          # URLs fetched per audit
+max_depth = 10           # link depth from the start URL
+concurrency = 4          # parallel requests to the audited site (1-32)
+timeout = 15             # seconds per request
+respect_robots = true    # false = also crawl URLs robots.txt disallows (your own site only)
+use_sitemaps = true
+allowed_ports = [80, 443, 8080, 8443]
+fail_on = "never"        # error | warning | notice | never (exit 1 at or above this severity)
+# user_agent = "IndexaBot/0.1 (open-source site audit)"
+
+[pagespeed]
+enabled = false          # sends the start URL to Google PageSpeed Insights
+strategy = "mobile"      # mobile | desktop | both

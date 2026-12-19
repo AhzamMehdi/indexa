@@ -1,0 +1,168 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "indexa website audit report, version 1",
+  "description": "Within major version 1, fields may be added but are never removed or renamed. Consumers should ignore unknown fields.",
+  "type": "object",
+  "required": ["schema_version", "report_type", "tool", "provenance", "site", "summary", "robots", "sitemaps", "llms_txt", "performance", "pages", "findings"],
+  "properties": {
+    "schema_version": {"type": "string", "pattern": "^1\\.\\d+\\.\\d+$"},
+    "report_type": {"const": "website-audit"},
+    "tool": {
+      "type": "object",
+      "required": ["name", "version"],
+      "properties": {"name": {"type": "string"}, "version": {"type": "string"}}
+    },
+    "provenance": {
+      "type": "object",
+      "required": ["interface", "started_at", "finished_at", "settings", "ai_used"],
+      "properties": {
+        "interface": {"enum": ["cli", "api", "web"]},
+        "started_at": {"type": "string"},
+        "finished_at": {"type": ["string", "null"]},
+        "duration_ms": {"type": ["integer", "null"]},
+        "ai_used": {"type": "boolean"},
+        "settings": {
+          "type": "object",
+          "required": ["max_pages", "max_depth", "respect_robots", "use_sitemaps", "user_agent", "pagespeed"],
+          "properties": {
+            "max_pages": {"type": "integer", "minimum": 1},
+            "max_depth": {"type": "integer", "minimum": 0},
+            "respect_robots": {"type": "boolean"},
+            "use_sitemaps": {"type": "boolean"},
+            "user_agent": {"type": "string"},
+            "pagespeed": {"type": "array", "items": {"enum": ["mobile", "desktop"]}}
+          }
+        }
+      }
+    },
+    "site": {
+      "type": "object",
+      "required": ["site_id", "host", "input_url", "start_url"],
+      "properties": {
+        "site_id": {"type": "string", "minLength": 1},
+        "host": {"type": "string"},
+        "input_url": {"type": "string"},
+        "start_url": {"type": "string"}
+      }
+    },
+    "summary": {
+      "type": "object",
+      "required": ["pages_crawled", "html_pages", "indexable_pages", "truncated", "findings", "by_rule", "rules_run"],
+      "properties": {
+        "pages_crawled": {"type": "integer", "minimum": 0},
+        "html_pages": {"type": "integer", "minimum": 0},
+        "indexable_pages": {"type": "integer", "minimum": 0},
+        "blocked_by_robots": {"type": "integer", "minimum": 0},
+        "sitemap_urls": {"type": "integer", "minimum": 0},
+        "truncated": {"type": "boolean"},
+        "findings": {
+          "type": "object",
+          "required": ["total", "error", "warning", "notice"],
+          "properties": {
+            "total": {"type": "integer"},
+            "error": {"type": "integer"},
+            "warning": {"type": "integer"},
+            "notice": {"type": "integer"}
+          }
+        },
+        "by_rule": {"type": "object", "additionalProperties": {"type": "integer"}},
+        "rules_run": {"type": "integer"},
+        "rules_skipped": {"type": "array", "items": {"type": "string"}},
+        "rule_errors": {"type": "object", "additionalProperties": {"type": "string"}}
+      }
+    },
+    "robots": {
+      "type": "object",
+      "required": ["url", "outcome", "status", "sitemaps", "search_crawlers", "ai_crawlers"],
+      "properties": {
+        "outcome": {"enum": ["ok", "missing", "unreachable", null]},
+        "sitemaps": {"type": "array", "items": {"type": "string"}},
+        "search_crawlers": {"type": "array", "items": {"$ref": "#/$defs/crawlerAccess"}},
+        "ai_crawlers": {"type": "array", "items": {"$ref": "#/$defs/crawlerAccess"}}
+      }
+    },
+    "sitemaps": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["url", "source", "status", "kind", "url_count", "error"],
+        "properties": {
+          "url": {"type": "string"},
+          "source": {"enum": ["robots", "default", "index"]},
+          "status": {"type": ["integer", "null"]},
+          "kind": {"enum": ["urlset", "sitemapindex", "text", "invalid"]},
+          "url_count": {"type": "integer", "minimum": 0},
+          "child_sitemaps": {"type": "array", "items": {"type": "string"}},
+          "error": {"type": ["string", "null"]}
+        }
+      }
+    },
+    "llms_txt": {
+      "type": "object",
+      "required": ["url", "found", "status"],
+      "properties": {"found": {"type": "boolean"}}
+    },
+    "performance": {
+      "type": ["array", "null"],
+      "items": {
+        "type": "object",
+        "required": ["url", "strategy", "lab", "field", "error"],
+        "properties": {
+          "strategy": {"enum": ["mobile", "desktop"]},
+          "lab": {"type": ["object", "null"]},
+          "field": {
+            "type": ["object", "null"],
+            "properties": {"source": {"enum": ["url", "origin"]}}
+          },
+          "error": {"type": ["string", "null"]}
+        }
+      }
+    },
+    "pages": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["url", "status", "depth", "blocked_by_robots", "in_sitemap", "indexable"],
+        "properties": {
+          "url": {"type": "string"},
+          "status": {"type": ["integer", "null"]},
+          "depth": {"type": ["integer", "null"]},
+          "blocked_by_robots": {"type": "boolean"},
+          "in_sitemap": {"type": "boolean"},
+          "indexable": {"type": "boolean"},
+          "schema_types": {"type": "array", "items": {"type": "string"}}
+        }
+      }
+    },
+    "findings": {"type": "array", "items": {"$ref": "#/$defs/finding"}}
+  },
+  "$defs": {
+    "crawlerAccess": {
+      "type": "object",
+      "required": ["agent", "operator", "purpose", "allowed", "matched_rule"],
+      "properties": {
+        "agent": {"type": "string"},
+        "operator": {"type": "string"},
+        "purpose": {"enum": ["search", "user", "training"]},
+        "allowed": {"type": ["boolean", "null"]},
+        "matched_rule": {"type": ["string", "null"]}
+      }
+    },
+    "finding": {
+      "type": "object",
+      "required": ["fingerprint", "rule_id", "severity", "category", "title", "message", "url", "evidence", "recommendation"],
+      "properties": {
+        "fingerprint": {"type": "string", "pattern": "^[0-9a-f]{16}$"},
+        "rule_id": {"type": "string", "pattern": "^[a-z0-9-]+(\\.[a-z0-9_-]+)+$"},
+        "severity": {"enum": ["error", "warning", "notice"]},
+        "category": {"type": "string"},
+        "title": {"type": "string", "minLength": 1},
+        "message": {"type": "string", "minLength": 1},
+        "url": {"type": ["string", "null"]},
+        "evidence": {"type": "object"},
+        "recommendation": {"type": "string", "minLength": 1}
+      },
+      "additionalProperties": false
+    }
+  }
+}

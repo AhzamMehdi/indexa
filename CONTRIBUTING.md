@@ -1,0 +1,67 @@
+# Contributing
+
+Thanks for helping. The most useful contributions right now are **audit rules**, **test fixtures from real-world sites**, and **bug reports with a URL that reproduces them**.
+
+## Set up
+
+```bash
+python -m venv .venv && . .venv/bin/activate   # Windows: .venv\Scripts\activate
+pip install -e ".[dev]"
+pytest
+```
+
+## Adding an audit rule
+
+Rules live in `src/indexa/audit/rules/`, one module per category. A rule is a function that receives an `AuditContext` and yields `Issue`s:
+
+```python
+from indexa.audit.models import Issue
+from indexa.audit.registry import rule
+
+
+@rule(
+    id="metadata.title.missing",          # stable, dotted, lower-case; never rename or reuse
+    title="Page has no title",            # short, no trailing full stop
+    category="metadata",                  # one of CATEGORIES in audit/models.py
+    severity="error",                     # error | warning | notice
+    description="What is checked and why it matters.",
+    recommendation="What to change.",
+    references=("https://link-to-primary-documentation",),
+)
+def _(ctx):
+    for page in ctx.html_pages():
+        if not any(page.data.titles):
+            yield Issue("No non-empty <title> element.", url=page.url, evidence={})
+```
+
+Every rule must:
+
+1. **Be backed by evidence.** Cite primary documentation (a standard, or the search engine's own docs) in `references`. Where a threshold is a guideline rather than a rule (such as title length), say so in the description.
+2. **Measure, not score.** Messages state what was observed ("Title is 72 characters"), not judgements or invented scores.
+3. **Avoid false positives.** Only flag what the crawl can actually prove. For example, `links.orphan` is skipped when the crawl was truncated.
+4. **Include tests.** Add a case to `tests/test_rules.py` that triggers the rule, and check that `test_clean_site_has_no_findings` still passes.
+5. **Regenerate the docs.** Run `indexa rules --format markdown > docs/rules.md`. A test fails if it is out of date.
+
+Evidence goes in `evidence` as small JSON values. Never put page HTML or body text in a finding.
+
+## Adding a web tool
+
+The web app in `apps/web` presents results; it never re-implements checks (PRD §8.3).
+
+1. **Logic goes in the engine.** If the tool checks a live URL, add or reuse an engine function and expose it as a `POST /api/tools/<name>` endpoint in `src/indexa/server/app.py`. Use `target()` for URL validation and `throttle()` for rate limiting, and add a test to `tests/test_server.py`. Generators that only transform what the user types can run entirely in the browser.
+2. **Register the tool** in `apps/web/src/lib/tools.ts` with a slug, name, one-line summary, category and an honest `runsIn` privacy label:
+   - `live`: the server fetches a URL.
+   - `api`: the server checks pasted input and fetches nothing.
+   - `browser`: nothing leaves the device.
+3. **Write the component** in `apps/web/src/components/tools/` and add it to the map in `index.tsx`. For URL tools, use `UrlForm`, `useRun` and `addRecent` from `shared.tsx`, so `?url=` links and recent checks work.
+4. **Check it:** run `npm run lint && npm run build`. The tool page, the sitemap and llms.txt pick up the new entry automatically.
+
+## Data files
+
+`src/indexa/data/ai_crawlers.py` lists AI crawler tokens and what their operators document them for. When you update it, link the operator's documentation in your pull request description.
+
+## Pull requests
+
+- Keep each pull request to one change.
+- Don't include credentials, API keys or real users' data in code, fixtures or issues.
+- Contributions are accepted under the licence of the component they touch (see `LICENSES.md`).
