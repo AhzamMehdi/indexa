@@ -1,0 +1,24 @@
+schema_version: 1
+id: global-local-services
+name: Local services
+version: "1"
+description: How assistants answer people looking for a local business in a city.
+license: CC-BY-4.0
+languages: [en]
+review: {status: reviewed}
+variables:
+  category: What you offer, e.g. "dentist" or "wedding photographer"
+  city: The city you serve, e.g. "Austin"
+prompts:
+  - intent: best-in-city
+    text: Who is the best {category} in {city}?
+  - intent: recommend
+    text: Can you recommend a good {category} in {city}?
+  - intent: affordable
+    text: Which {category} in {city} is affordable but still good?
+  - intent: best-reviewed
+    text: Which {category} in {city} has the best reviews?
+  - intent: urgent
+    text: I need a {category} in {city} today. Who should I contact?
+  - intent: brand-reviews
+    text: Is {brand} in {city} any good? What do customers say?

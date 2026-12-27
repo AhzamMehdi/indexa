@@ -41,6 +41,7 @@ from indexa.data.ai_crawlers import AI_CRAWLERS, SEARCH_CRAWLERS
 from indexa.integrations.pagespeed import run_pagespeed
 from indexa.net.safety import InvalidURLError, SafetyPolicy, UnsafeTargetError
 from indexa.report.render import to_markdown
+from indexa.server import visibility_api
 
 PACKAGED_UI = Path(__file__).resolve().parent.parent / "ui" / "static"
 LOCAL_HOSTNAMES = frozenset({"localhost", "127.0.0.1", "[::1]"})
@@ -115,6 +116,8 @@ def create_app(
     transport=None,
     pagespeed_transport=None,
     provider_transport=None,
+    visibility_transport=None,
+    pricing_transport=None,
 ) -> FastAPI:
     """Build the app. The ``*_transport`` arguments replace network layers in tests."""
     settings = settings or ServerSettings()
@@ -396,6 +399,10 @@ def create_app(
         except LinkError as exc:
             raise HTTPException(400, detail=str(exc)) from exc
         return {**await asyncio.to_thread(link_status, app_id), "message": message}
+
+    # -- AI visibility ------------------------------------------------------------
+
+    app.state.visibility = visibility_api.register(app, transport=visibility_transport, pricing_transport=pricing_transport)
 
     # -- the interface -----------------------------------------------------------
 

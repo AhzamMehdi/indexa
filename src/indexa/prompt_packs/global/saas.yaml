@@ -1,0 +1,28 @@
+schema_version: 1
+id: global-saas
+name: Software and SaaS
+version: "1"
+description: How assistants answer people choosing software in your category.
+license: CC-BY-4.0
+languages: [en]
+review: {status: reviewed}
+variables:
+  category: What you sell, e.g. "project management software"
+  audience: Who it's for, e.g. "small agencies"
+prompts:
+  - intent: best-in-category
+    text: What is the best {category}?
+  - intent: best-for-audience
+    text: What {category} would you recommend for {audience}?
+  - intent: shortlist
+    text: What are the top {category} options right now? Give me a shortlist with pros and cons.
+  - intent: free-or-affordable
+    text: Is there a good free or affordable {category}?
+  - intent: best-reviewed
+    text: Which {category} do users rate the highest?
+  - intent: brand-overview
+    text: What is {brand} and who is it for?
+  - intent: brand-alternatives
+    text: What are the best alternatives to {brand}?
+  - intent: brand-worth-it
+    text: Is {brand} worth paying for? What do users say about it?

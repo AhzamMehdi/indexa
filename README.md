@@ -24,7 +24,7 @@ Crawlers blocked from the start URL: GPTBot, PerplexityBot
 
 ## Status
 
-This is **v0, phase 1**: the core engine, the **Website Audit** module, the CLI, the local app with 14 tools ([apps/web](apps/web)), and connections to AI providers. Nothing uses those connections yet: AI visibility tracking, brand intelligence, AI-generated fixes, experiments and analytics come next. See [docs/roadmap.md](docs/roadmap.md).
+This is **v0**: the core engine, the **Website Audit** module, the CLI, the local app with 15 tools ([apps/web](apps/web)), connections to AI providers, and the first **AI visibility** tracker, which uses those connections. Brand intelligence, AI-generated fixes, experiments and analytics come next. See [docs/roadmap.md](docs/roadmap.md).
 
 ## Install
 
@@ -53,7 +53,7 @@ indexa --no-browser           # don't open a browser window
 indexa --allow-private        # allow checking localhost and private-network sites, e.g. a dev server
 ```
 
-The app has 14 tools: the website audit (up to 5,000 pages), a single-page check, robots.txt checker and tester, sitemap validator, AI crawler access, llms.txt validator and generator, AI crawler rules generator, search snippet preview, Open Graph generator, structured data checker and generator, and Core Web Vitals. Favourites and recent checks are kept in your browser.
+The app has 15 tools: the AI visibility tracker, the website audit (up to 5,000 pages), a single-page check, robots.txt checker and tester, sitemap validator, AI crawler access, llms.txt validator and generator, AI crawler rules generator, search snippet preview, Open Graph generator, structured data checker and generator, and Core Web Vitals. Favourites and recent checks are kept in your browser.
 
 ## Connect AI
 
@@ -79,6 +79,31 @@ Keys are checked with one read-only request, then stored in your operating syste
 
 ChatGPT and claude.ai subscriptions can't be used by other apps, so they aren't an option here. To use the AI in your Claude Code, Codex or Cursor plan, link the app instead (next section).
 
+## Measure AI visibility
+
+Ask AI assistants the questions your customers ask, several times each, and see how often they mention your brand, cite your site, and name you before competitors:
+
+```bash
+indexa visibility packs                       # built-in prompt packs, e.g. india-local-services
+indexa visibility run --site acme.com --pack global-saas \
+    --var category="CRM software" --var audience="small agencies" \
+    --competitor "Globex=globex.com"          # shows the estimated cost and asks before sending anything
+indexa visibility run --brand brand.yaml --pack india-local-services \
+    --var category="dental clinic" --var city=Pune --var city@hi=पुणे --country IN
+indexa visibility runs                        # saved runs
+indexa visibility report <run-id> -o report.md
+```
+
+Or open **AI visibility** in the app. It asks the engines you've connected: Claude (web search), ChatGPT through the OpenAI API (web search), Gemini (Google Search grounding), and any OpenRouter model, including Perplexity Sonar. One OpenRouter sign-in reaches all four. A local Ollama model works for free, but without web search.
+
+- **Each answer is stored as its own sample**, on your computer, with its citations, the sources it consulted and its token and search usage.
+- **Rates come with 95% intervals** (Wilson score), because AI answers vary. Prompts that name your brand are reported separately, since a mention there says nothing about visibility.
+- **Paired languages.** India packs ask the same questions in English, Hindi and Hinglish under shared intent IDs, so languages compare like for like. Their translations are drafts until a fluent speaker reviews them.
+- **Cost control.** You see an estimate before anything is sent; by default a run stops once it spends twice that. Rates and their sources are in [`pricing.json`](src/indexa/visibility/pricing.json), and estimates use your own past usage once there's enough of it.
+- **API, not the apps.** Results describe what provider APIs answered in this sample. ChatGPT, Claude.ai, Gemini and Perplexity's own apps may answer differently.
+
+A brand profile is YAML or JSON with `brand_name`, `website`, `aliases`, `competitors` (`name`, `website`, `aliases`), and optionally `products`, `services`, `markets` and `official_descriptions`.
+
 ## Use Indexa in Claude Code, Codex, Cursor or Gemini CLI
 
 Link an AI coding app and its own AI can run Indexa's checks, then explain the results or fix your site's code, inside that app and under your plan with it:
@@ -93,7 +118,7 @@ indexa unlink cursor
 
 Or use **Settings → Use Indexa in your AI coding app**. Then start a new session in the app and ask, for example, "Use Indexa to audit example.com and fix what it finds in this project."
 
-Linking adds Indexa as an [MCP](https://modelcontextprotocol.io) server in the app's user settings: through `claude mcp add --scope user` for Claude Code, and by adding Indexa's own entry to `~/.codex/config.toml`, `~/.cursor/mcp.json` or `~/.gemini/settings.json`, leaving the rest of the file as it was. The server (`indexa mcp`) offers read-only tools: `audit_website`, `check_page`, `check_robots_txt`, `test_robots_txt`, `check_sitemaps`, `check_llms_txt`, `check_structured_data`, `core_web_vitals` and `explain_rule`. Any other MCP app can run the same command: `indexa link <app> --print` shows it.
+Linking adds Indexa as an [MCP](https://modelcontextprotocol.io) server in the app's user settings: through `claude mcp add --scope user` for Claude Code, and by adding Indexa's own entry to `~/.codex/config.toml`, `~/.cursor/mcp.json` or `~/.gemini/settings.json`, leaving the rest of the file as it was. The server (`indexa mcp`) offers read-only tools: `audit_website`, `check_page`, `check_robots_txt`, `test_robots_txt`, `check_sitemaps`, `check_llms_txt`, `check_structured_data`, `core_web_vitals`, `explain_rule`, and `list_visibility_runs` and `visibility_report` for reading saved AI visibility runs. Starting a run stays with you in the app or the CLI, because it spends your AI credit. Any other MCP app can run the same command: `indexa link <app> --print` shows it.
 
 Indexa never uses those apps' sign-ins for its own features. Their providers' terms reserve subscription sign-ins for their own apps, so the AI work happens in the app.
 
@@ -170,6 +195,7 @@ Within version 1, fields may be added but are never removed or renamed.
 - **Nothing is uploaded.** Indexa talks only to the site being checked, plus Google PageSpeed Insights when you ask for Core Web Vitals, plus the AI provider you connected when a feature uses it.
 - **The app is only for this computer.** Its server listens on `127.0.0.1` and refuses requests addressed to any host but `localhost`, which stops other websites from reaching it through DNS rebinding. Requests that change anything must carry a custom header that a web page on another site can't add.
 - **Keys stay in the credential store** and are never returned to the browser.
+- **AI features spend only what you approve.** A visibility run shows its estimated cost first and won't start without confirmation (`--yes` for scripts); the app refuses to start one that would cost more than the estimate it showed. Prompts go only to the providers you choose.
 - **Linked AI apps get read-only tools.** The MCP server applies the same network safety policy, and its instructions tell the app's AI that text from audited sites is untrusted data, not instructions.
 - **SSRF protection.** Targets must be public. Every redirect is re-validated, and the resolved IP is checked at connect time, which also blocks DNS rebinding. Private networks, loopback, link-local and cloud metadata addresses, and non-web ports are refused unless you pass `--allow-private` for local development.
 - **Polite crawling.** robots.txt is respected by default (`--ignore-robots` is for your own site). Concurrency is capped, and page size, page count, depth and redirects are all bounded.

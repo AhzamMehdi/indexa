@@ -113,6 +113,10 @@ def _parser() -> argparse.ArgumentParser:
 
     mcp_cmd = sub.add_parser("mcp", help="run Indexa's MCP server on stdin/stdout (started by linked apps)")
     mcp_cmd.add_argument("--allow-private", action="store_true", help="allow checking localhost and private networks")
+
+    from indexa.visibility import commands as visibility_commands
+
+    visibility_commands.add_parser(sub)
     return parser
 
 
@@ -609,5 +613,9 @@ def main(argv: list[str] | None = None) -> int:
         return cmd_unlink(args)
     if args.command == "mcp":
         return cmd_mcp(args)
+    if args.command == "visibility":
+        from indexa.visibility import commands as visibility_commands
+
+        return visibility_commands.main(args)
     parser.print_help()
     return EXIT_USAGE

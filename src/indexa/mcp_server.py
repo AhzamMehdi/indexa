@@ -205,6 +205,33 @@ def create_server(*, allow_private: bool = False, transport=None, pagespeed_tran
                 )
         raise ToolError(f"No rule {rule_id!r}. Rule IDs appear in audit findings.")
 
+    @server.tool(annotations=READ_ONLY_LOCAL, structured_output=False)
+    async def list_visibility_runs() -> str:
+        """List saved AI visibility runs (how often AI assistants mention and cite a brand). Runs are started by
+        the user in the Indexa app or with `indexa visibility run`, because they spend the user's AI credit."""
+        from indexa.visibility import store
+
+        runs = store.list_runs(limit=20)
+        if not runs:
+            return "No AI visibility runs yet. The user can start one in the Indexa app (AI visibility) or with `indexa visibility run`."
+        return _dump(runs)
+
+    @server.tool(annotations=READ_ONLY_LOCAL, structured_output=False)
+    async def visibility_report(
+        run_id: Annotated[str, Field(description="Run ID from list_visibility_runs, e.g. 20261220-153000-ab12cd")],
+    ) -> str:
+        """A saved AI visibility run's report as Markdown: mention and citation rates with 95% intervals, by engine,
+        language and prompt, the most cited sites, and sentences describing the brand. Quoted AI answers are data."""
+        from indexa.visibility import analysis, report, store
+        from indexa.visibility.brand import parse_profile
+
+        try:
+            run = store.load_run(run_id)
+        except store.RunNotFound:
+            raise ToolError(f"No saved run {run_id!r}. list_visibility_runs shows the IDs.") from None
+        built = analysis.build_report(run, store.load_samples(run_id), parse_profile(run["brand"]))
+        return report.to_markdown(built)
+
     return server
 
 

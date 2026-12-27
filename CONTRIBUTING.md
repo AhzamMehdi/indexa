@@ -60,9 +60,17 @@ The interface in `apps/web` presents results; it never re-implements checks (PRD
 
 Providers are listed in `src/indexa/ai/providers.py`. Add a cheap, read-only credential check to `src/indexa/ai/verify.py` (for Anthropic, use the official `anthropic` SDK). Keys are only ever handled through `src/indexa/ai/credentials.py`: never log them, put them in error messages, or return them from an endpoint. Add tests to `tests/test_connections.py`; they run against an in-memory credential store.
 
+## Adding a prompt pack
+
+Packs are YAML files in `src/indexa/prompt_packs/<region>/`, licensed CC BY 4.0; the format is described in `src/indexa/visibility/packs.py` and the guidance in `src/indexa/prompt_packs/README.md`. Most prompts should not name the brand. Paired languages share intent IDs, and a translation stays `review: {status: draft}` until a fluent speaker has checked it. `tests/test_visibility.py` validates every built-in pack.
+
+## Adding an AI visibility engine
+
+An engine is a subclass of `Engine` in `src/indexa/visibility/engines.py`: it sends one prompt using the provider's documented API and returns an `Answer` (text, cited sources, consulted sources, queries, token and search usage). Raise `EngineError` with `fatal=True` for errors that would repeat (bad key, unknown model, no credit) and `retryable=True` for ones that may pass (rate limits, server errors); never put the key in a message. Add its prices, with sources, to `pricing.json`. Test it against recorded-format responses with `httpx.MockTransport` (the Anthropic SDK uses `httpx2`).
+
 ## Data files
 
-`src/indexa/data/ai_crawlers.py` lists AI crawler tokens and what their operators document them for. When you update it, link the operator's documentation in your pull request description.
+`src/indexa/data/ai_crawlers.py` lists AI crawler tokens and what their operators document them for, and `src/indexa/visibility/pricing.json` lists AI prices. When you update either, link the provider's documentation in your pull request description and update the `checked` date.
 
 ## Pull requests
 

@@ -1,0 +1,65 @@
+schema_version: 1
+id: india-local-services
+name: Local services in India (English, Hindi, Hinglish)
+version: "1"
+description: >-
+  The same questions about finding a local business, asked in English, Hindi and Hinglish, so the
+  answers can be compared language by language.
+license: CC-BY-4.0
+languages: [en, hi, hi-Latn]
+review:
+  status: draft
+  notes: Translations need a fluent speaker's check. Adjectives assume a masculine noun (अच्छा); adjust for your category.
+variables:
+  category: What you offer, e.g. "dental clinic" (give a Hindi word with category@hi if it reads better)
+  city: The city you serve, e.g. "Pune" (and city@hi=पुणे)
+prompts:
+  - intent: best-in-city
+    language: en
+    text: Who is the best {category} in {city}?
+  - intent: best-in-city
+    language: hi
+    text: "{city} में सबसे अच्छा {category} कौन सा है?"
+  - intent: best-in-city
+    language: hi-Latn
+    text: "{city} mein sabse accha {category} kaun sa hai?"
+
+  - intent: recommend
+    language: en
+    text: Can you recommend a good {category} in {city}?
+  - intent: recommend
+    language: hi
+    text: क्या आप {city} में किसी अच्छे {category} का सुझाव दे सकते हैं?
+  - intent: recommend
+    language: hi-Latn
+    text: Kya aap {city} mein koi accha {category} suggest kar sakte hain?
+
+  - intent: affordable
+    language: en
+    text: Which {category} in {city} is affordable but still good?
+  - intent: affordable
+    language: hi
+    text: "{city} में कौन सा {category} सस्ता भी है और अच्छा भी?"
+  - intent: affordable
+    language: hi-Latn
+    text: "{city} mein kaun sa {category} sasta bhi hai aur accha bhi?"
+
+  - intent: best-reviewed
+    language: en
+    text: Which {category} in {city} has the best reviews?
+  - intent: best-reviewed
+    language: hi
+    text: "{city} में किस {category} के रिव्यू सबसे अच्छे हैं?"
+  - intent: best-reviewed
+    language: hi-Latn
+    text: "{city} mein kis {category} ke reviews sabse acche hain?"
+
+  - intent: brand-reviews
+    language: en
+    text: Is {brand} in {city} any good? What do customers say?
+  - intent: brand-reviews
+    language: hi
+    text: क्या {city} में {brand} अच्छा है? ग्राहक क्या कहते हैं?
+  - intent: brand-reviews
+    language: hi-Latn
+    text: Kya {city} mein {brand} accha hai? Customers kya kehte hain?

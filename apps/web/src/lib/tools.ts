@@ -5,7 +5,7 @@ export type CategoryId = "audit" | "crawling" | "ai" | "metadata" | "structured-
 
 export type Category = { id: CategoryId; name: string; description: string };
 
-export type RunsIn = "live" | "api" | "browser";
+export type RunsIn = "live" | "api" | "browser" | "ai";
 
 /** Privacy labels: short for cards, long for the tool page. */
 export const RUNS_IN: Record<RunsIn, { short: string; long: string }> = {
@@ -15,6 +15,10 @@ export const RUNS_IN: Record<RunsIn, { short: string; long: string }> = {
   },
   api: { short: "Offline", long: "Checked by Indexa on your computer. Nothing is fetched or sent anywhere" },
   browser: { short: "Offline", long: "Runs in this page. Nothing is sent anywhere" },
+  ai: {
+    short: "Uses your AI",
+    long: "Sends prompts to the AI providers you've connected, billed to your accounts with them. You see the cost estimate first, and answers stay on your computer",
+  },
 };
 
 export type Tool = {
@@ -30,13 +34,21 @@ export type Tool = {
 export const CATEGORIES: Category[] = [
   { id: "audit", name: "Site audit", description: "Crawl a site or a single page and see what to fix." },
   { id: "crawling", name: "Crawling & indexing", description: "robots.txt and sitemaps: what crawlers may reach and find." },
-  { id: "ai", name: "AI visibility", description: "Whether AI crawlers and assistants can read your content." },
+  { id: "ai", name: "AI visibility", description: "Whether AI assistants can read your content, and how often they mention and cite you." },
   { id: "metadata", name: "Titles & snippets", description: "How your pages look in search results and when shared." },
   { id: "structured-data", name: "Structured data", description: "JSON-LD that states facts about your pages and brand." },
   { id: "performance", name: "Performance", description: "Core Web Vitals from real users and lab tests." },
 ];
 
 export const TOOLS: Tool[] = [
+  {
+    slug: "ai-visibility-tracker",
+    name: "AI visibility tracker",
+    summary: "Ask ChatGPT, Claude, Gemini and Perplexity your customers' questions and measure how often they mention and cite you.",
+    category: "ai",
+    runsIn: "ai",
+    popular: true,
+  },
   {
     slug: "website-audit",
     name: "Website audit",

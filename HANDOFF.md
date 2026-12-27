@@ -1,13 +1,14 @@
 # Handoff: where to pick up
 
-Last updated 2026-12-19. Read this first when resuming work on Indexa.
+Last updated 2026-12-28. Read this first when resuming work on Indexa.
 
 ## What Indexa is now
 
 An open-source SEO and AI-visibility toolkit that **runs on the user's own computer**. Typing `indexa` starts a local server on `127.0.0.1` and opens a tools hub in the browser (like Jupyter). It also has:
 
-- a full command line (`indexa audit …`) for scripts and CI;
+- a full command line (`indexa audit …`, `indexa visibility …`) for scripts and CI;
 - **AI connections** (bring your own key or sign-in) for Anthropic, OpenAI, Gemini, OpenRouter, Ollama, and a PageSpeed key;
+- an **AI visibility tracker** that asks the connected engines a prompt pack several times and measures how often they mention and cite the brand, with 95% intervals;
 - an **MCP server** (`indexa mcp`) that Claude Code, Codex, Cursor and Gemini CLI can link to (`indexa link <app>`), so their AI runs Indexa's checks under the user's own plan with that app.
 
 The product brief is the PRD "Open-source Growth Toolkit: SEO, AI Visibility & Brand Intelligence". It isn't in the repo yet (see open items). Requirement IDs (`V0-xxx`) are tracked in [docs/roadmap.md](docs/roadmap.md).
@@ -25,7 +26,7 @@ indexa                                  # opens http://localhost:8484
 Checks to run before committing:
 
 ```bash
-pytest -q                               # 215 tests, all passing at handoff
+pytest -q                               # 264 tests, all passing at handoff
 cd apps/web && npm run lint && npm run build
 ```
 
@@ -36,39 +37,49 @@ cd apps/web && npm run lint && npm run build
 | `src/indexa/crawler/`, `audit/`, `report/`, `net/` | The engine: crawler, 67 audit rules, versioned JSON report, SSRF-safe fetcher |
 | `src/indexa/toolkit.py` | The checks behind each tool, shared by the app server and the MCP server |
 | `src/indexa/server/app.py` | Local server: API, Host check, `X-Indexa` header check, serves the built UI |
+| `src/indexa/server/visibility_api.py` | `/api/visibility/*`: packs, engines, estimate, runs (needs the accepted estimate), progress, reports |
 | `src/indexa/server/launch.py` | `indexa` / `indexa ui`: picks a port, opens the browser |
-| `src/indexa/ai/providers.py`, `credentials.py`, `verify.py`, `openrouter.py` | AI connections: provider list, OS keychain storage, key checks, OpenRouter OAuth (PKCE) |
-| `src/indexa/ai/links.py` | `indexa link`: registers the MCP server with Claude Code, Codex, Cursor, Gemini CLI |
-| `src/indexa/mcp_server.py` | `indexa mcp`: 9 read-only MCP tools |
-| `src/indexa/cli.py` | All commands |
-| `apps/web/` | Next.js 16 interface, static export, copied into the package by `npm run build` |
-| `tests/` | pytest. `conftest.py` swaps in an in-memory keyring and a fake home folder for every test |
+| `src/indexa/ai/` | AI connections: provider list, OS keychain storage, key checks, OpenRouter OAuth (PKCE), app linking |
+| `src/indexa/visibility/` | AI visibility: `packs` (YAML loader), `brand` (profiles, matching), `engines` (one adapter per provider), `runner` (sampling, retries, budget), `analysis` (mentions, citations, report), `stats` (Wilson intervals), `costs` + `pricing.json`, `store` (runs and usage ledger), `report` (Markdown), `commands` (CLI) |
+| `src/indexa/prompt_packs/` | Built-in packs (CC BY 4.0): `global-saas`, `global-local-services`, `india-local-services`, `india-d2c` |
+| `src/indexa/mcp_server.py` | `indexa mcp`: 11 read-only MCP tools |
+| `src/indexa/cli.py` | All commands (`visibility` lives in `visibility/commands.py`) |
+| `src/indexa/paths.py` | `config_dir()` (settings) and `data_dir()` (runs, usage ledger); `INDEXA_HOME` overrides both |
+| `apps/web/` | Next.js 16 interface, static export, copied into the package by `npm run build`. The tracker is `src/components/tools/visibility-tools.tsx` |
+| `tests/` | pytest. `conftest.py` swaps in an in-memory keyring, a fake home folder, a temporary `INDEXA_HOME`, and blocks live price lookups for every test |
 
 ## State at handoff
 
 - **Git:** branch `main`, remote `origin` = github.com/AhzamMehdi/indexa (**private**), everything pushed.
-- **Done:** phase 1 audit engine and CLI, local app with 14 tools, Settings page, AI connections, MCP server and app linking. Details: [docs/roadmap.md](docs/roadmap.md).
+- **Done:** phase 1 audit engine and CLI, local app with 15 tools, Settings page, AI connections, MCP server and app linking, and phase 2 AI visibility (V0-022 to V0-028; V0-026 partial). Details: [docs/roadmap.md](docs/roadmap.md).
 - **Styling is a placeholder**: plain Tailwind in `apps/web/src/components/ui.tsx`. The user said they will change the visuals later.
 
 ## Open items, in rough priority order
 
-1. **Try app linking in real sessions.** Tests cover the config edits, a stdio round trip and a live audit over MCP, but no real Claude Code, Codex, Cursor or Gemini session has used it yet. Run `indexa link claude-code`, start a new Claude Code session, and ask it to audit a site with Indexa.
-2. **Use the AI connections.** Nothing uses them yet. Phase 2 (V0-022 to V0-028) is next: a provider abstraction that sends requests, repeated sampling, citation extraction, brand matching, and prompt packs. Use the official `anthropic` SDK for Claude, with model `claude-opus-5-5` by default.
-3. **Release packaging.** The wheel must include the built UI (`src/indexa/ui/static`, git-ignored). Add a release workflow that runs `npm run build` before `python -m build`. Check that the name "indexa" is free on PyPI.
-4. **Unverified live path:** PageSpeed Insights has only been tested with mocked responses. It needs a run with a real key (`indexa connect pagespeed`).
-5. **Decisions to confirm with the user:**
+1. **Run AI visibility against the real APIs.** Every engine adapter is tested against the provider's documented request and response format (checked 2026-12-20), and the whole app flow was run against a fake OpenRouter, but no real key has been used. The user needs to connect a provider first. Start small: `indexa visibility run --site <site> --pack global-saas --var category=... --var audience=... --samples 1 --engine <one engine>`. Then check: the Gemini Interactions API response (only its documented sample was available, and its usage fields beyond total input/output tokens are unknown), Gemini's citation URLs (redirect or direct), OpenRouter's annotations for `perplexity/sonar`, and how far the estimates are from real usage.
+2. **Look at the tracker page in a browser.** It builds, type-checks and lints, and its API flow was exercised with curl, but the Chrome extension wasn't connected, so nobody has seen it render.
+3. **Try app linking in real sessions.** Tests cover the config edits, a stdio round trip and a live audit over MCP, but no real Claude Code, Codex, Cursor or Gemini session has used it yet. `indexa link claude-code` changes the user's Claude Code settings, so ask first.
+4. **Hindi and Hinglish prompts need a fluent speaker's review** (`india-*` packs, marked draft). Then mark them `reviewed`.
+5. **Release packaging.** The wheel must include the built UI (`src/indexa/ui/static`, git-ignored), `pricing.json` and the packs (already in package-data). Add a release workflow that runs `npm run build` before `python -m build`. Check that the name "indexa" is free on PyPI.
+6. **Rest of phase 2:** skills on pre-fetched data (V0-019, V0-020), AI-generated fixes (V0-021), experiments format (V0-029). Perplexity directly (its new Agent API) if the user wants it; OpenRouter covers it now.
+7. **Unverified live path:** PageSpeed Insights has only been tested with mocked responses.
+8. **Decisions to confirm with the user:**
    - AGPL-3.0-or-later vs AGPL-3.0-only.
    - The single Python package layout instead of separate `packages/*`.
    - Whether the repo should become public.
-6. **Put the PRD in the repo** (e.g. `docs/prd.md`) if the user agrees.
-7. **Visual design** once the user chooses a direction.
+   - Default models (Claude `claude-opus-5-5`, OpenAI `gpt-6.3-astra`, Gemini `gemini-helium`, OpenRouter `perplexity/sonar`) and the default budget of twice the estimate.
+9. **Put the PRD in the repo** (e.g. `docs/prd.md`) if the user agrees.
+10. **Visual design** once the user chooses a direction.
 
 ## Things that will trip you up
 
 - **Next.js 16 differs from older versions.** Read `apps/web/AGENTS.md` and the docs in `apps/web/node_modules/next/dist/docs/` before changing the web app. Static export (`output: "export"`) rules out rewrites, the proxy file, cookies and `dynamicParams: true`. `next.config.ts` switches to dev-only rewrites through `PHASE_DEVELOPMENT_SERVER`.
-- **MCP SDK v2:** use `from mcp.server.mcpserver import MCPServer`, not `FastMCP`, which is the v1 name. Called in-process, tools raise `ToolError`; over the protocol it becomes an error result. `indexa mcp` must never print to stdout.
+- **MCP SDK v2:** use `from mcp.server.mcpserver import MCPServer`, not `FastMCP`, which is the v1 name. Called in-process, tools raise `ToolError` and return a `CallToolResult`; over the protocol an error becomes an error result. `indexa mcp` must never print to stdout.
+- **Anthropic SDK 2.x runs on `httpx2`**, not `httpx`: test transports for it must be `httpx2.MockTransport`. It sends the key in an `Authorization` header, and API version `2026-10-21`.
+- **Measurement integrity:** don't add the server-side `fallbacks` parameter to Claude requests. A fallback model would answer instead of the one being measured; refusals are recorded as outcomes. Web search is called directly (`allowed_callers: ["direct"]`) so every consulted result is in the response.
 - **Keys:** handle them only through `indexa.ai.credentials`. Never log them, put them in error messages or return them from an endpoint. Environment variables take priority over stored keys.
 - **Subscription sign-ins:** don't make Indexa call `claude -p`, `codex exec` or `cursor-agent` to power its own features. Anthropic's terms forbid routing requests through Pro, Max or Ultra plan credentials in third-party apps; OpenAI and Cursor have similar limits. Linking runs the other way, with the apps calling Indexa over MCP.
-- **Tests must not touch real settings.** `conftest.py` redirects `indexa.ai.links._home` and `_which`. Keep new code going through those seams.
-- **Windows:** the user develops on Windows, with Git Bash and PowerShell. `.gitattributes` normalises line endings to LF.
+- **Spending money:** visibility runs must always show an estimate and get a yes first. The app endpoint refuses a run costing more than 1.25× the accepted estimate; keep it that way. MCP tools only read runs.
+- **Tests must not touch real settings or the network.** `conftest.py` redirects `indexa.ai.links._home` and `_which`, sets `INDEXA_HOME`, and replaces `costs.refresh_openrouter_rates`. Keep new code going through those seams.
+- **Windows:** the user develops on Windows, with Git Bash and PowerShell. `.gitattributes` normalises line endings to LF. The CLI reconfigures stdout to UTF-8, so Hindi prints without crashing.
 - **Pushing:** git pushes with its own stored credential. The `gh` token lacks the `workflow` scope, so if a push that changes `.github/workflows/` is ever refused, run `gh auth refresh -h github.com -s workflow`.

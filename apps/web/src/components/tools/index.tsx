@@ -7,9 +7,11 @@ import { RobotsChecker, RobotsTester, SitemapValidator } from "@/components/tool
 import { OpenGraphGenerator, SerpPreview } from "@/components/tools/metadata-tools";
 import { CoreWebVitals } from "@/components/tools/performance-tools";
 import { SchemaGenerator, SchemaValidator } from "@/components/tools/schema-tools";
+import { AiVisibilityTracker } from "@/components/tools/visibility-tools";
 
 // slug (from src/lib/tools.ts) -> component
 const COMPONENTS: Record<string, ComponentType> = {
+  "ai-visibility-tracker": AiVisibilityTracker,
   "website-audit": WebsiteAudit,
   "page-check": PageCheck,
   "robots-checker": RobotsChecker,

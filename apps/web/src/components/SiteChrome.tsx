@@ -17,6 +17,9 @@ export function SiteHeader() {
           <Link href="/tools/website-audit" className="hover:text-neutral-900 dark:hover:text-white">
             Website audit
           </Link>
+          <Link href="/tools/ai-visibility-tracker" className="hover:text-neutral-900 dark:hover:text-white">
+            AI visibility
+          </Link>
           <Link href="/settings" className="hover:text-neutral-900 dark:hover:text-white">
             Settings
           </Link>

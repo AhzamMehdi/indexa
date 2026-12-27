@@ -17,6 +17,7 @@ dependencies = [
     "fastapi>=0.110",       # the local app's server
     "uvicorn>=0.29",
     "keyring>=25",          # keys live in the OS credential store
+    "pyyaml>=6",            # prompt packs and brand profiles
     "anthropic>=2,<3",      # official SDK for Claude
     "mcp>=2.4,<3",          # MCP server for AI coding apps (indexa mcp)
 ]
@@ -40,7 +41,7 @@ where = ["src"]
 [tool.setuptools.package-data]
 # ui/static is the built browser interface (apps/web, `npm run build`); it is
 # generated, so it's git-ignored and included in release builds.
-indexa = ["schemas/*.json", "ui/static/**/*"]
+indexa = ["schemas/*.json", "ui/static/**/*", "visibility/*.json", "prompt_packs/*.md", "prompt_packs/**/*.yaml"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

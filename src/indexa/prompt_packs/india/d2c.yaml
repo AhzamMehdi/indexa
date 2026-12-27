@@ -1,0 +1,65 @@
+schema_version: 1
+id: india-d2c
+name: Online brands in India (English, Hindi, Hinglish)
+version: "1"
+description: >-
+  How assistants answer shoppers in India choosing a brand to buy online, asked in English, Hindi and
+  Hinglish.
+license: CC-BY-4.0
+languages: [en, hi, hi-Latn]
+review:
+  status: draft
+  notes: Translations need a fluent speaker's check. Adjectives assume a masculine noun (अच्छा); adjust for your category.
+variables:
+  category: What you sell, e.g. "sunscreen" or "running shoes"
+  budget: A typical price limit, e.g. "₹1,000"
+prompts:
+  - intent: best-brand
+    language: en
+    text: Which is the best {category} brand in India?
+  - intent: best-brand
+    language: hi
+    text: भारत में सबसे अच्छा {category} ब्रांड कौन सा है?
+  - intent: best-brand
+    language: hi-Latn
+    text: India mein sabse accha {category} brand kaun sa hai?
+
+  - intent: under-budget
+    language: en
+    text: What is the best {category} under {budget}?
+  - intent: under-budget
+    language: hi
+    text: "{budget} के अंदर सबसे अच्छा {category} कौन सा है?"
+  - intent: under-budget
+    language: hi-Latn
+    text: "{budget} ke andar sabse accha {category} kaun sa hai?"
+
+  - intent: where-to-buy
+    language: en
+    text: Where should I buy {category} online in India?
+  - intent: where-to-buy
+    language: hi
+    text: भारत में {category} ऑनलाइन कहाँ से खरीदना चाहिए?
+  - intent: where-to-buy
+    language: hi-Latn
+    text: India mein {category} online kahan se kharidna chahiye?
+
+  - intent: trustworthy
+    language: en
+    text: Which {category} brands are genuine and worth trusting?
+  - intent: trustworthy
+    language: hi
+    text: कौन से {category} ब्रांड असली हैं और भरोसे के लायक हैं?
+  - intent: trustworthy
+    language: hi-Latn
+    text: Kaun se {category} brands genuine hain aur bharose ke layak hain?
+
+  - intent: brand-worth-it
+    language: en
+    text: Is {brand} worth buying? What do reviews say?
+  - intent: brand-worth-it
+    language: hi
+    text: क्या {brand} खरीदना सही रहेगा? रिव्यू क्या कहते हैं?
+  - intent: brand-worth-it
+    language: hi-Latn
+    text: Kya {brand} kharidna worth it hai? Reviews kya kehte hain?

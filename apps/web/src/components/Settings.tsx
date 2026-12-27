@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { type FormEvent, useCallback, useEffect, useState } from "react";
 import { Badge, ErrorNote, Loading, Panel, buttonClass, inputClass, secondaryButtonClass } from "@/components/ui";
@@ -63,8 +64,11 @@ export function Settings() {
           computer to the provider, billed to your account with them.
         </p>
         <p className="max-w-3xl text-sm text-neutral-500">
-          The checks in Indexa don&apos;t need AI. Connections are used by the AI features as they arrive, such as
-          measuring how AI assistants describe your brand.
+          The checks in Indexa don&apos;t need AI. Connections power the AI features, starting with the{" "}
+          <Link href="/tools/ai-visibility-tracker" className="underline">
+            AI visibility tracker
+          </Link>
+          , which measures how often AI assistants mention and cite your brand.
         </p>
       </header>
 

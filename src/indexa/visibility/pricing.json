@@ -1,0 +1,72 @@
+{
+  "checked": "2026-12-20",
+  "about": "Prices in USD: input and output per million tokens, search per search request. Used to estimate a run's cost before it starts and to price answers whose provider doesn't report a cost. Check the sources before relying on them; prices change. 'assumed' is a rough guess at one web-search answer's usage, replaced by the averages of your own past answers once there are enough of them.",
+  "providers": {
+    "anthropic": {
+      "label": "Claude",
+      "web_search": true,
+      "source": "https://platform.claude.com/docs/en/about-claude/pricing",
+      "search_source": "https://platform.claude.com/docs/en/agents-and-tools/tool-use/web-search-tool ($10 per 1,000 searches)",
+      "search": 0.01,
+      "max_searches": 5,
+      "default_model": "claude-opus-5-5",
+      "models": {
+        "claude-opus-5-5": {"input": 4.0, "output": 20.0},
+        "claude-sonnet-5-5": {"input": 2.0, "output": 10.0},
+        "claude-haiku-5-5": {"input": 0.1, "output": 0.5, "long": {"above": 100000, "input": 0.5, "output": 2.5}}
+      },
+      "assumed": {"input_tokens": 15000, "output_tokens": 2500, "searches": 2}
+    },
+    "openai": {
+      "label": "ChatGPT (OpenAI API)",
+      "web_search": true,
+      "source": "https://developers.openai.com/api/docs/pricing",
+      "search_source": "https://developers.openai.com/api/docs/pricing (web search: $10 per 1,000 calls; search content tokens billed at model rates)",
+      "search": 0.01,
+      "default_model": "gpt-6.3-astra",
+      "models": {
+        "gpt-6.3-astra": {"input": 8.0, "output": 40.0}
+      },
+      "assumed": {"input_tokens": 12000, "output_tokens": 2000, "searches": 2}
+    },
+    "gemini": {
+      "label": "Gemini",
+      "web_search": true,
+      "source": "https://ai.google.dev/gemini-api/docs/pricing",
+      "search_source": "https://ai.google.dev/gemini-api/docs/pricing (Grounding with Google Search, Gemini 3 and newer: $14 per 1,000 search queries after 5,000 free a month; Indexa counts every query as paid)",
+      "search": 0.014,
+      "default_model": "gemini-helium",
+      "models": {
+        "gemini-helium": {"input": 1.5, "output": 7.5},
+        "gemini-4-carbon": {"input": 4.0, "output": 20.0},
+        "gemini-3.5-flash-lite": {"input": 0.3, "output": 2.5}
+      },
+      "assumed": {"input_tokens": 8000, "output_tokens": 2000, "searches": 2}
+    },
+    "openrouter": {
+      "label": "OpenRouter",
+      "web_search": true,
+      "source": "https://openrouter.ai/api/v1/models (read live when available; these are the fallback)",
+      "search_source": "https://openrouter.ai/docs/features/web-search (native search is billed at the model provider's rate)",
+      "search": 0.01,
+      "default_model": "perplexity/sonar",
+      "models": {
+        "perplexity/sonar": {"input": 1.0, "output": 1.0, "search": 0.005, "label": "Perplexity Sonar"},
+        "openai/gpt-6.3-astra": {"input": 8.0, "output": 40.0, "search": 0.01, "label": "ChatGPT"},
+        "anthropic/claude-opus-5.5": {"input": 4.0, "output": 20.0, "search": 0.01, "label": "Claude"},
+        "google/gemini-helium": {"input": 1.5, "output": 7.5, "search": 0.014, "label": "Gemini"}
+      },
+      "assumed": {"input_tokens": 10000, "output_tokens": 1500, "searches": 1}
+    },
+    "ollama": {
+      "label": "Ollama (local)",
+      "web_search": false,
+      "source": "Runs on your computer: no charge.",
+      "search": 0.0,
+      "default_model": null,
+      "models": {},
+      "free": true,
+      "assumed": {"input_tokens": 0, "output_tokens": 0, "searches": 0}
+    }
+  }
+}

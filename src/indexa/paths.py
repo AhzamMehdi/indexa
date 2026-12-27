@@ -19,3 +19,19 @@ def config_dir() -> Path:
     else:
         base = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
     return base / "indexa"
+
+
+def data_dir() -> Path:
+    """Per-user folder for results Indexa keeps, such as AI visibility runs.
+
+    ``INDEXA_HOME`` overrides it (used by tests)."""
+    override = os.environ.get("INDEXA_HOME")
+    if override:
+        return Path(override) / "data"
+    if sys.platform == "win32":
+        base = Path(os.environ.get("LOCALAPPDATA") or Path.home() / "AppData" / "Local")
+    elif sys.platform == "darwin":
+        base = Path.home() / "Library" / "Application Support"
+    else:
+        base = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local" / "share")
+    return base / "indexa"

@@ -1,0 +1,893 @@
+"use client";
+
+import Link from "next/link";
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Badge, ErrorNote, Field, Loading, Panel, buttonClass, inputClass, secondaryButtonClass } from "@/components/ui";
+import { api } from "@/lib/api";
+
+// -- types (mirror src/indexa/visibility) ---------------------------------------
+
+type PackPrompt = { intent: string; language: string; text: string };
+type Pack = {
+  id: string;
+  name: string;
+  description: string;
+  languages: string[];
+  variables: Record<string, string>;
+  review_status: string;
+  intent_count: number;
+  prompts: PackPrompt[];
+};
+type EngineModel = { id: string; label: string | null; input: number; output: number; search: number };
+type EngineInfo = {
+  provider: string;
+  label: string;
+  web_search: boolean;
+  default_model: string | null;
+  models: EngineModel[];
+  connected: boolean;
+  installed?: string[];
+};
+type EstimateRow = {
+  engine: string;
+  label: string;
+  answers: number;
+  per_answer_usd: number;
+  total_usd: number;
+  basis: string;
+  rates_known: boolean;
+};
+type Estimate = {
+  engines: EstimateRow[];
+  total_usd: number;
+  answers: number;
+  prompts: number;
+  samples: number;
+  warnings: string[];
+  problems: string[];
+  prices_checked: string;
+  suggested_budget_usd: number | null;
+  prompts_preview: PackPrompt[];
+};
+type Rate = { k: number; n: number; rate: number | null; low: number | null; high: number | null };
+type Group = {
+  answers: number;
+  mentioned: Rate;
+  cited: Rate;
+  in_sources: Rate;
+  first_named: Rate;
+  average_position: number | null;
+  competitors: Record<string, { mentioned: Rate; cited: Rate }>;
+};
+type Report = {
+  run: {
+    id: string;
+    created_at: string;
+    status: string;
+    stop_reason: string | null;
+    samples_per_prompt: number;
+    variables: Record<string, string> | null;
+    engines: string[];
+  };
+  brand: { brand_name: string; website: string; aliases: string[]; competitors: { name: string; website: string }[] };
+  pack: { id: string; name: string; version: string };
+  totals: { samples: number; answered: number; unbranded_answers: number; branded_answers: number };
+  overall: Group;
+  branded: Group | null;
+  by_engine: (Group & { engine: string; label: string; web_search: boolean; outcomes: Record<string, number>; cost_usd: number })[];
+  by_language: (Group & { language: string; name: string })[];
+  by_prompt: { intent: string; language: string; engine: string; prompt: string; branded: boolean; mentioned: Rate; cited: Rate }[];
+  top_cited_domains: { domain: string; answers: number; share: number; tracked: string | null }[];
+  representation: { engine: string; language: string; intent: string; branded: boolean; text: string }[];
+  official_descriptions: string[];
+  cost: { estimated_usd: number | null; spent_usd: number; note: string };
+  errors: { engine: string; intent: string; language: string; error: string }[];
+  disclaimer: string;
+};
+type RunState = {
+  running: boolean;
+  status: string;
+  progress: { planned: number; done: number; answered: number; errors: number; skipped: number; spent_usd: number; engine_errors: Record<string, string> };
+  report: Report;
+};
+type RunSummary = { id: string; created_at: string; status: string; brand: string | null; pack: string | null; engines: string[]; spent_usd: number | null };
+type AnswerRow = { id: number; engine: string; intent: string; language: string; prompt: string; sample: number; outcome: string; error?: string; text?: string; citations?: { url: string; domain: string }[] };
+
+const LANGUAGE_NAMES: Record<string, string> = { en: "English", hi: "Hindi", "hi-Latn": "Hinglish" };
+const languageName = (tag: string) => LANGUAGE_NAMES[tag] ?? tag;
+const usd = (value: number) => (value < 0.1 && value > 0 ? `$${value.toFixed(3)}` : `$${value.toFixed(2)}`);
+const pct = (value: number | null) => (value === null ? "–" : `${Math.round(value * 100)}%`);
+
+/** Engines offered in the form: one row per provider, and one per suggested OpenRouter model. */
+function engineRows(engines: EngineInfo[]) {
+  const rows: { key: string; provider: string; title: string; models: string[]; connected: boolean; note?: string }[] = [];
+  for (const e of engines) {
+    if (e.provider === "openrouter") {
+      for (const m of e.models) {
+        rows.push({ key: `openrouter:${m.id}`, provider: "openrouter", title: `${m.label ?? m.id} via OpenRouter`, models: [m.id], connected: e.connected });
+      }
+    } else if (e.provider === "ollama") {
+      rows.push({
+        key: "ollama",
+        provider: "ollama",
+        title: "Ollama on this computer",
+        models: e.installed ?? [],
+        connected: e.connected,
+        note: "Free, but no web search: answers come only from what the model learned, so there are no citations.",
+      });
+    } else {
+      rows.push({ key: e.provider, provider: e.provider, title: e.label, models: e.models.map((m) => m.id), connected: e.connected });
+    }
+  }
+  return rows;
+}
+
+// -- the tool -------------------------------------------------------------------
+
+export function AiVisibilityTracker() {
+  const [packs, setPacks] = useState<Pack[] | null>(null);
+  const [engines, setEngines] = useState<EngineInfo[] | null>(null);
+  const [runs, setRuns] = useState<RunSummary[]>([]);
+  const [loadError, setLoadError] = useState<string | null>(null);
+
+  const [brandName, setBrandName] = useState("");
+  const [website, setWebsite] = useState("");
+  const [aliases, setAliases] = useState("");
+  const [competitors, setCompetitors] = useState("");
+  const [mode, setMode] = useState<"pack" | "custom">("pack");
+  const [packId, setPackId] = useState("global-saas");
+  const [variables, setVariables] = useState<Record<string, string>>({});
+  const [customPrompts, setCustomPrompts] = useState("");
+  const [languages, setLanguages] = useState<string[]>([]);
+  const [chosen, setChosen] = useState<Record<string, string | null>>({});
+  const [samples, setSamples] = useState(3);
+  const [country, setCountry] = useState("");
+
+  const [estimate, setEstimate] = useState<Estimate | null>(null);
+  const [budget, setBudget] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [formError, setFormError] = useState<string | null>(null);
+  const [runId, setRunId] = useState<string | null>(null);
+
+  const loadRuns = useCallback(() => {
+    api<{ runs: RunSummary[]; active: string | null }>("/visibility/runs")
+      .then((data) => {
+        setRuns(data.runs);
+        if (data.active) setRunId((current) => current ?? data.active);
+      })
+      .catch(() => undefined);
+  }, []);
+
+  useEffect(() => {
+    Promise.all([api<Pack[]>("/visibility/packs"), api<EngineInfo[]>("/visibility/engines")])
+      .then(([p, e]) => {
+        setPacks(p);
+        setEngines(e);
+        // Start with every connected engine that searches the web, on its default model.
+        const initial: Record<string, string | null> = {};
+        for (const row of engineRows(e)) {
+          const info = e.find((x) => x.provider === row.provider);
+          const isDefault = row.provider !== "openrouter" || row.models[0] === info?.default_model;
+          if (row.connected && info?.web_search && isDefault) initial[row.key] = row.provider === "openrouter" ? row.models[0] : info.default_model;
+        }
+        setChosen(initial);
+      })
+      .catch((error: Error) => setLoadError(error.message));
+    loadRuns();
+  }, [loadRuns]);
+
+  const pack = packs?.find((p) => p.id === packId) ?? null;
+  const rows = useMemo(() => (engines ? engineRows(engines) : []), [engines]);
+  const specs = Object.entries(chosen)
+    .filter(([, model]) => model)
+    .map(([key, model]) => (key.startsWith("openrouter:") ? key : `${key}:${model}`));
+
+  const body = () => ({
+    brand: {
+      brand_name: brandName.trim(),
+      website: website.trim(),
+      aliases: aliases.split(",").map((a) => a.trim()).filter(Boolean),
+      competitors: competitors
+        .split("\n")
+        .map((line) => line.split(",").map((part) => part.trim()))
+        .filter(([name]) => name)
+        .map(([name, site]) => ({ name, website: site ?? "" })),
+    },
+    ...(mode === "pack" ? { pack: packId, languages: languages.length ? languages : null } : { prompts: customPrompts.split("\n").map((l) => l.trim()).filter(Boolean) }),
+    variables,
+    engines: specs,
+    samples,
+    country: country.trim() || null,
+  });
+
+  // Any change to what would be asked makes the shown estimate stale.
+  const changed = <T,>(set: (value: T) => void) => (value: T) => {
+    set(value);
+    setEstimate(null);
+  };
+
+  const getEstimate = async () => {
+    setFormError(null);
+    if (!brandName.trim()) return setFormError("Enter the brand name to look for in answers.");
+    if (!specs.length) return setFormError("Choose at least one AI engine.");
+    setBusy(true);
+    try {
+      const result = await api<Estimate>("/visibility/estimate", body());
+      setEstimate(result);
+      setBudget(result.suggested_budget_usd ? result.suggested_budget_usd.toFixed(2) : "");
+    } catch (error) {
+      setFormError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const start = async () => {
+    if (!estimate) return;
+    setFormError(null);
+    setBusy(true);
+    try {
+      const amount = Number.parseFloat(budget);
+      const started = await api<{ id: string }>("/visibility/runs", {
+        ...body(),
+        accept_estimate_usd: estimate.total_usd,
+        budget_usd: Number.isFinite(amount) && amount > 0 ? amount : null,
+      });
+      setRunId(started.id);
+      setEstimate(null);
+      loadRuns();
+    } catch (error) {
+      setFormError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const repeat = (report: Report) => {
+    setBrandName(report.brand.brand_name);
+    setWebsite(report.brand.website);
+    setAliases(report.brand.aliases.join(", "));
+    setCompetitors(report.brand.competitors.map((c) => (c.website ? `${c.name}, ${c.website}` : c.name)).join("\n"));
+    if (report.pack.id !== "custom") {
+      setMode("pack");
+      setPackId(report.pack.id);
+    }
+    setVariables(report.run.variables ?? {});
+    setSamples(report.run.samples_per_prompt);
+    const next: Record<string, string | null> = {};
+    for (const spec of report.run.engines) {
+      const [provider, ...rest] = spec.split(":");
+      const model = rest.join(":");
+      next[provider === "openrouter" ? spec : provider] = model;
+    }
+    setChosen(next);
+    setEstimate(null);
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  };
+
+  if (loadError) return <ErrorNote message={loadError} />;
+  if (!packs || !engines) return <Loading label="Loading…" />;
+  const noneConnected = !rows.some((r) => r.connected);
+
+  return (
+    <div className="space-y-6">
+      {noneConnected && (
+        <Panel>
+          <p className="text-sm">
+            This tool asks AI engines questions with your own AI connection. Connect Anthropic, OpenAI, Gemini or
+            OpenRouter (one OpenRouter sign-in reaches ChatGPT, Claude, Gemini and Perplexity) in{" "}
+            <Link href="/settings" className="underline">
+              Settings
+            </Link>{" "}
+            first. A local Ollama model works too, for free, but without web search.
+          </p>
+        </Panel>
+      )}
+
+      <Panel title="1. Your brand">
+        <div className="grid gap-4 sm:grid-cols-2">
+          <Field label="Brand name" hint="Looked for in every answer, ignoring case.">
+            <input className={inputClass} value={brandName} onChange={(e) => changed(setBrandName)(e.target.value)} placeholder="Acme" />
+          </Field>
+          <Field label="Website" hint="A citation counts when it links to this site.">
+            <input className={inputClass} value={website} onChange={(e) => changed(setWebsite)(e.target.value)} placeholder="acme.com" />
+          </Field>
+          <Field label="Other names (optional)" hint="Comma-separated, e.g. a product name or a spelling in Hindi.">
+            <input className={inputClass} value={aliases} onChange={(e) => changed(setAliases)(e.target.value)} placeholder="Acme CRM, एक्मे" />
+          </Field>
+          <Field label="Competitors (optional)" hint="One per line: name, website.">
+            <textarea className={`${inputClass} h-20`} value={competitors} onChange={(e) => changed(setCompetitors)(e.target.value)} placeholder={"Globex, globex.com\nInitech"} />
+          </Field>
+        </div>
+      </Panel>
+
+      <Panel title="2. What to ask">
+        <div className="mb-4 flex gap-2 text-sm">
+          <button type="button" className={mode === "pack" ? buttonClass : secondaryButtonClass} onClick={() => changed(setMode)("pack")}>
+            A prompt pack
+          </button>
+          <button type="button" className={mode === "custom" ? buttonClass : secondaryButtonClass} onClick={() => changed(setMode)("custom")}>
+            My own prompts
+          </button>
+        </div>
+        {mode === "pack" ? (
+          <div className="space-y-4">
+            <Field label="Pack">
+              <select
+                className={inputClass}
+                value={packId}
+                onChange={(e) => {
+                  changed(setPackId)(e.target.value);
+                  setLanguages([]);
+                }}
+              >
+                {packs.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name} ({p.intent_count} questions)
+                  </option>
+                ))}
+              </select>
+            </Field>
+            {pack && (
+              <>
+                <p className="text-sm text-neutral-600 dark:text-neutral-400">
+                  {pack.description}{" "}
+                  {pack.review_status === "draft" && <Badge tone="warning">Translations not yet reviewed by a fluent speaker</Badge>}
+                </p>
+                <div className="grid gap-4 sm:grid-cols-2">
+                  {Object.entries(pack.variables).map(([name, about]) => (
+                    <Field key={name} label={name} hint={about}>
+                      <input
+                        className={inputClass}
+                        value={variables[name] ?? ""}
+                        onChange={(e) => changed(setVariables)({ ...variables, [name]: e.target.value })}
+                      />
+                    </Field>
+                  ))}
+                </div>
+                {pack.languages.length > 1 && (
+                  <fieldset className="space-y-1">
+                    <legend className="text-sm font-medium">Languages</legend>
+                    <div className="flex flex-wrap gap-4 text-sm">
+                      {pack.languages.map((lang) => (
+                        <label key={lang} className="flex items-center gap-2">
+                          <input
+                            type="checkbox"
+                            checked={languages.length === 0 || languages.includes(lang)}
+                            onChange={(e) => {
+                              const current = languages.length ? languages : pack.languages;
+                              const next = e.target.checked ? [...new Set([...current, lang])] : current.filter((l) => l !== lang);
+                              changed(setLanguages)(next.length === pack.languages.length ? [] : next);
+                            }}
+                          />
+                          {languageName(lang)}
+                        </label>
+                      ))}
+                    </div>
+                    <p className="text-xs text-neutral-500">
+                      Each question is asked in every language chosen, so the languages can be compared like for like.
+                      For a Hindi value, add a variable such as city@hi.
+                    </p>
+                  </fieldset>
+                )}
+                <details className="text-sm">
+                  <summary className="cursor-pointer text-neutral-600 dark:text-neutral-400">See the questions</summary>
+                  <ul className="mt-2 space-y-1">
+                    {pack.prompts.map((p) => (
+                      <li key={`${p.intent}-${p.language}`}>
+                        <span className="text-neutral-500">[{languageName(p.language)}]</span> {p.text}
+                      </li>
+                    ))}
+                  </ul>
+                </details>
+              </>
+            )}
+          </div>
+        ) : (
+          <Field label="Prompts" hint="One per line. Write them as a customer would ask an assistant. Use {brand} for your brand's name.">
+            <textarea className={`${inputClass} h-32`} value={customPrompts} onChange={(e) => changed(setCustomPrompts)(e.target.value)} placeholder={"What is the best CRM for small agencies?\nIs {brand} worth it?"} />
+          </Field>
+        )}
+      </Panel>
+
+      <Panel title="3. Which AI engines">
+        <ul className="space-y-3">
+          {rows.map((row) => {
+            const on = Boolean(chosen[row.key]);
+            return (
+              <li key={row.key} className="flex flex-wrap items-center gap-3 text-sm">
+                <label className="flex min-w-64 items-center gap-2">
+                  <input
+                    type="checkbox"
+                    disabled={!row.connected || row.models.length === 0}
+                    checked={on}
+                    onChange={(e) => changed(setChosen)({ ...chosen, [row.key]: e.target.checked ? row.models[0] : null })}
+                  />
+                  <span className={row.connected ? "" : "text-neutral-400"}>{row.title}</span>
+                </label>
+                {row.models.length > 1 && (
+                  <select
+                    className={`${inputClass} w-auto`}
+                    disabled={!on}
+                    value={chosen[row.key] ?? row.models[0]}
+                    onChange={(e) => changed(setChosen)({ ...chosen, [row.key]: e.target.value })}
+                  >
+                    {row.models.map((m) => (
+                      <option key={m}>{m}</option>
+                    ))}
+                  </select>
+                )}
+                {!row.connected && (
+                  <Link href="/settings" className="text-xs text-neutral-500 underline">
+                    {row.provider === "ollama" ? "Not running" : "Connect"}
+                  </Link>
+                )}
+                {row.note && row.connected && <span className="text-xs text-neutral-500">{row.note}</span>}
+              </li>
+            );
+          })}
+        </ul>
+        <div className="mt-4 grid gap-4 sm:grid-cols-3">
+          <Field label="Answers per question" hint="AI answers vary; more samples give tighter ranges.">
+            <input type="number" min={1} max={10} className={inputClass} value={samples} onChange={(e) => changed(setSamples)(Math.max(1, Math.min(10, Number(e.target.value) || 1)))} />
+          </Field>
+          <Field label="Search from country (optional)" hint="Two letters, e.g. IN. Claude and ChatGPT localise search with it.">
+            <input className={inputClass} maxLength={2} value={country} onChange={(e) => changed(setCountry)(e.target.value.toUpperCase())} placeholder="IN" />
+          </Field>
+        </div>
+      </Panel>
+
+      {formError && <ErrorNote message={formError} />}
+
+      {!estimate ? (
+        <button type="button" className={buttonClass} disabled={busy} onClick={getEstimate}>
+          {busy ? "Estimating…" : "Estimate the cost"}
+        </button>
+      ) : (
+        <EstimatePanel estimate={estimate} budget={budget} setBudget={setBudget} busy={busy} onStart={start} onCancel={() => setEstimate(null)} />
+      )}
+
+      {runId && <RunView key={runId} runId={runId} onFinished={loadRuns} onRepeat={repeat} />}
+
+      {runs.length > 0 && (
+        <Panel title="Past runs">
+          <ul className="divide-y divide-neutral-200 text-sm dark:divide-neutral-800">
+            {runs.map((r) => (
+              <li key={r.id} className="flex flex-wrap items-center gap-3 py-2">
+                <button type="button" className="font-medium underline" onClick={() => setRunId(r.id)}>
+                  {r.brand ?? "?"}: {r.pack}
+                </button>
+                <span className="text-neutral-500">{new Date(r.created_at).toLocaleString()}</span>
+                <Badge tone={r.status === "complete" ? "good" : r.status === "running" ? "neutral" : "warning"}>{r.status}</Badge>
+                <span className="text-neutral-500">{r.engines.join(", ")}</span>
+                {typeof r.spent_usd === "number" && <span className="text-neutral-500">{usd(r.spent_usd)}</span>}
+              </li>
+            ))}
+          </ul>
+        </Panel>
+      )}
+    </div>
+  );
+}
+
+function EstimatePanel({
+  estimate,
+  budget,
+  setBudget,
+  busy,
+  onStart,
+  onCancel,
+}: {
+  estimate: Estimate;
+  budget: string;
+  setBudget: (value: string) => void;
+  busy: boolean;
+  onStart: () => void;
+  onCancel: () => void;
+}) {
+  const blocked = estimate.problems.length > 0;
+  return (
+    <Panel title="4. Check the cost">
+      <p className="mb-3 text-sm">
+        {estimate.prompts} questions × {estimate.samples} answers each × {estimate.engines.length} engine
+        {estimate.engines.length === 1 ? "" : "s"} = <strong>{estimate.answers} answers</strong>.
+      </p>
+      <div className="overflow-x-auto">
+        <table className="w-full text-left text-sm">
+          <thead className="text-xs uppercase text-neutral-500">
+            <tr>
+              <th className="py-2 pr-3">Engine</th>
+              <th className="py-2 pr-3">Answers</th>
+              <th className="py-2 pr-3">Each</th>
+              <th className="py-2 pr-3">Total</th>
+              <th className="py-2">Based on</th>
+            </tr>
+          </thead>
+          <tbody>
+            {estimate.engines.map((row) => (
+              <tr key={row.engine} className="border-t border-neutral-200 dark:border-neutral-800">
+                <td className="py-2 pr-3">{row.label}</td>
+                <td className="py-2 pr-3">{row.answers}</td>
+                <td className="py-2 pr-3">~{usd(row.per_answer_usd)}</td>
+                <td className="py-2 pr-3">~{usd(row.total_usd)}</td>
+                <td className="py-2 text-neutral-500">{row.basis}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <p className="mt-3 text-sm">
+        Estimated total: <strong>~{usd(estimate.total_usd)}</strong>, billed by the providers to your accounts. The real
+        cost depends on how much each engine searches and writes; Indexa records what each answer actually used. Prices
+        checked {estimate.prices_checked}.
+      </p>
+      {estimate.warnings.map((w) => (
+        <p key={w} className="mt-1 text-sm text-amber-700 dark:text-amber-300">
+          {w}
+        </p>
+      ))}
+      {blocked && (
+        <div className="mt-3 space-y-1">
+          {estimate.problems.map((p) => (
+            <ErrorNote key={p} message={p} />
+          ))}
+        </div>
+      )}
+      <div className="mt-4 flex flex-wrap items-end gap-3">
+        <Field label="Stop when spending reaches (USD)" hint="Answers already in progress finish, so it can go slightly over.">
+          <input className={`${inputClass} w-40`} inputMode="decimal" value={budget} onChange={(e) => setBudget(e.target.value)} placeholder="no limit" />
+        </Field>
+        <button type="button" className={buttonClass} disabled={busy || blocked} onClick={onStart}>
+          {busy ? "Starting…" : `Start: ~${usd(estimate.total_usd)}`}
+        </button>
+        <button type="button" className={secondaryButtonClass} onClick={onCancel}>
+          Change something
+        </button>
+      </div>
+    </Panel>
+  );
+}
+
+// -- a run, live and finished ---------------------------------------------------
+
+function RunView({ runId, onFinished, onRepeat }: { runId: string; onFinished: () => void; onRepeat: (report: Report) => void }) {
+  const [state, setState] = useState<RunState | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const finished = useRef(false);
+
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let alive = true;
+    const poll = () => {
+      api<RunState>(`/visibility/runs/${runId}`)
+        .then((data) => {
+          if (!alive) return;
+          setState(data);
+          setError(null);
+          if (data.running) timer = setTimeout(poll, 2000);
+          else if (!finished.current) {
+            finished.current = true;
+            onFinished();
+          }
+        })
+        .catch((e: Error) => alive && setError(e.message));
+    };
+    poll();
+    return () => {
+      alive = false;
+      if (timer) clearTimeout(timer);
+    };
+  }, [runId, onFinished]);
+
+  if (error) return <ErrorNote message={error} />;
+  if (!state) return <Loading label="Loading the run…" />;
+  const { progress, report } = state;
+  const share = progress.planned ? progress.done / progress.planned : 0;
+
+  return (
+    <div className="space-y-6">
+      {state.running ? (
+        <Panel
+          title="Asking the AI engines…"
+          actions={
+            <button type="button" className={secondaryButtonClass} onClick={() => api(`/visibility/runs/${runId}/cancel`, {}).catch(() => undefined)}>
+              Stop
+            </button>
+          }
+        >
+          <div className="h-2 overflow-hidden rounded bg-neutral-200 dark:bg-neutral-800" role="progressbar" aria-valuenow={progress.done} aria-valuemax={progress.planned}>
+            <div className="h-full bg-neutral-900 transition-all dark:bg-white" style={{ width: `${Math.round(share * 100)}%` }} />
+          </div>
+          <p className="mt-2 text-sm text-neutral-500">
+            {progress.done} of {progress.planned} answers · {progress.errors} errors · about {usd(progress.spent_usd)} spent. You can leave
+            this page; the run keeps going while Indexa is open.
+          </p>
+        </Panel>
+      ) : (
+        <RunStatusNote state={state} />
+      )}
+      {Object.entries(progress.engine_errors).map(([engine, message]) => (
+        <ErrorNote key={engine} message={`${engine} stopped: ${message}`} />
+      ))}
+      {report.totals.answered > 0 && <VisibilityReport report={report} runId={runId} onRepeat={state.running ? undefined : onRepeat} />}
+    </div>
+  );
+}
+
+function RunStatusNote({ state }: { state: RunState }) {
+  const reason = state.report.run.stop_reason;
+  const text =
+    state.status === "complete"
+      ? null
+      : reason === "budget"
+        ? "Stopped at the spending limit. The answers so far are below."
+        : reason === "cancelled"
+          ? "Stopped. The answers so far are below."
+          : reason === "interrupted"
+            ? "This run was stopped when Indexa closed. The answers it got are below."
+            : `The run ${state.status}: ${reason ?? "see the errors"}.`;
+  return text ? <p className="rounded-md border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900 dark:border-amber-900 dark:bg-amber-950 dark:text-amber-200">{text}</p> : null;
+}
+
+/** A rate with its 95% interval drawn as a bar. */
+function RateCell({ rate }: { rate: Rate }) {
+  if (!rate.n || rate.rate === null || rate.low === null || rate.high === null) return <span className="text-neutral-400">–</span>;
+  return (
+    <div className="min-w-36" title={`${rate.k} of ${rate.n}; 95% interval ${pct(rate.low)}–${pct(rate.high)}`}>
+      <div className="flex items-baseline gap-2">
+        <span className="font-medium">{pct(rate.rate)}</span>
+        <span className="text-xs text-neutral-500">
+          {rate.k}/{rate.n} · {pct(rate.low)}–{pct(rate.high)}
+        </span>
+      </div>
+      <div className="relative mt-1 h-1.5 rounded bg-neutral-100 dark:bg-neutral-800">
+        <div className="absolute h-full rounded bg-neutral-300 dark:bg-neutral-600" style={{ left: `${rate.low * 100}%`, width: `${(rate.high - rate.low) * 100}%` }} />
+        <div className="absolute -top-0.5 h-2.5 w-0.5 bg-neutral-900 dark:bg-white" style={{ left: `${rate.rate * 100}%` }} />
+      </div>
+    </div>
+  );
+}
+
+function Headline({ label, rate, children }: { label: string; rate: Rate; children?: ReactNode }) {
+  return (
+    <div className="rounded-md border border-neutral-200 p-3 dark:border-neutral-800">
+      <div className="text-2xl font-semibold">{pct(rate.rate)}</div>
+      <div className="text-xs text-neutral-500">
+        {label} · {rate.k} of {rate.n} answers
+        {rate.n > 0 && ` · 95% range ${pct(rate.low)}–${pct(rate.high)}`}
+      </div>
+      {children}
+    </div>
+  );
+}
+
+function Table({ head, children }: { head: string[]; children: ReactNode }) {
+  return (
+    <div className="overflow-x-auto">
+      <table className="w-full text-left text-sm">
+        <thead className="text-xs uppercase text-neutral-500">
+          <tr>
+            {head.map((h) => (
+              <th key={h} className="py-2 pr-4">
+                {h}
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody className="divide-y divide-neutral-200 dark:divide-neutral-800">{children}</tbody>
+      </table>
+    </div>
+  );
+}
+
+function VisibilityReport({ report, runId, onRepeat }: { report: Report; runId: string; onRepeat?: (report: Report) => void }) {
+  const [answers, setAnswers] = useState<AnswerRow[] | null>(null);
+  const competitorNames = Object.keys(report.overall.competitors);
+
+  return (
+    <div className="space-y-6">
+      <Panel
+        title={`${report.brand.brand_name}: ${report.pack.name}`}
+        actions={
+          <div className="flex gap-2">
+            <a className={secondaryButtonClass} href={`/api/visibility/runs/${runId}/report.md`}>
+              Download report
+            </a>
+            {onRepeat && (
+              <button type="button" className={secondaryButtonClass} onClick={() => onRepeat(report)}>
+                Run again
+              </button>
+            )}
+          </div>
+        }
+      >
+        <p className="mb-4 text-sm text-neutral-500">
+          {report.totals.answered} answers, {report.totals.unbranded_answers} of them to questions that don&apos;t name the brand (the
+          figures below). {new Date(report.run.created_at).toLocaleString()}.
+        </p>
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          <Headline label="Mention the brand" rate={report.overall.mentioned} />
+          <Headline label="Cite the brand's site" rate={report.overall.cited} />
+          <Headline label="Looked at the brand's site" rate={report.overall.in_sources} />
+          <Headline label="Name it before competitors" rate={report.overall.first_named} />
+        </div>
+        <p className="mt-4 rounded-md bg-neutral-50 p-3 text-xs text-neutral-600 dark:bg-neutral-950 dark:text-neutral-400">{report.disclaimer}</p>
+      </Panel>
+
+      <Panel title="By engine">
+        <Table head={["Engine", "Mentioned", "Site cited", "Avg. position", "Spent"]}>
+          {report.by_engine.map((e) => (
+            <tr key={e.engine}>
+              <td className="py-2 pr-4">
+                {e.label}
+                {!e.web_search && <span className="block text-xs text-neutral-500">no web search</span>}
+              </td>
+              <td className="py-2 pr-4">
+                <RateCell rate={e.mentioned} />
+              </td>
+              <td className="py-2 pr-4">
+                <RateCell rate={e.cited} />
+              </td>
+              <td className="py-2 pr-4">{e.average_position ? e.average_position.toFixed(1) : "–"}</td>
+              <td className="py-2 pr-4">{usd(e.cost_usd)}</td>
+            </tr>
+          ))}
+        </Table>
+      </Panel>
+
+      {report.by_language.length > 1 && (
+        <Panel title="By language">
+          <Table head={["Language", "Mentioned", "Site cited"]}>
+            {report.by_language.map((l) => (
+              <tr key={l.language}>
+                <td className="py-2 pr-4">{l.name}</td>
+                <td className="py-2 pr-4">
+                  <RateCell rate={l.mentioned} />
+                </td>
+                <td className="py-2 pr-4">
+                  <RateCell rate={l.cited} />
+                </td>
+              </tr>
+            ))}
+          </Table>
+        </Panel>
+      )}
+
+      {competitorNames.length > 0 && (
+        <Panel title="Against competitors">
+          <Table head={["Brand", "Mentioned", "Site cited"]}>
+            <tr>
+              <td className="py-2 pr-4 font-medium">{report.brand.brand_name}</td>
+              <td className="py-2 pr-4">
+                <RateCell rate={report.overall.mentioned} />
+              </td>
+              <td className="py-2 pr-4">
+                <RateCell rate={report.overall.cited} />
+              </td>
+            </tr>
+            {competitorNames.map((name) => (
+              <tr key={name}>
+                <td className="py-2 pr-4">{name}</td>
+                <td className="py-2 pr-4">
+                  <RateCell rate={report.overall.competitors[name].mentioned} />
+                </td>
+                <td className="py-2 pr-4">
+                  <RateCell rate={report.overall.competitors[name].cited} />
+                </td>
+              </tr>
+            ))}
+          </Table>
+        </Panel>
+      )}
+
+      <Panel title="By question">
+        <Table head={["Question", "Engine", "Mentioned", "Site cited"]}>
+          {report.by_prompt.map((row) => (
+            <tr key={`${row.intent}-${row.language}-${row.engine}`}>
+              <td className="py-2 pr-4">
+                {row.prompt}
+                {row.branded && <span className="block text-xs text-neutral-500">names the brand</span>}
+              </td>
+              <td className="py-2 pr-4 text-neutral-500">{row.engine}</td>
+              <td className="py-2 pr-4">
+                <RateCell rate={row.mentioned} />
+              </td>
+              <td className="py-2 pr-4">
+                <RateCell rate={row.cited} />
+              </td>
+            </tr>
+          ))}
+        </Table>
+      </Panel>
+
+      {report.top_cited_domains.length > 0 && (
+        <Panel title="Sites the answers cite most">
+          <Table head={["Site", "Answers citing it", ""]}>
+            {report.top_cited_domains.map((d) => (
+              <tr key={d.domain}>
+                <td className="py-2 pr-4">{d.domain}</td>
+                <td className="py-2 pr-4">
+                  {d.answers} ({pct(d.share)})
+                </td>
+                <td className="py-2 pr-4">{d.tracked && <Badge tone={d.tracked === report.brand.brand_name ? "good" : "neutral"}>{d.tracked}</Badge>}</td>
+              </tr>
+            ))}
+          </Table>
+          <p className="mt-3 text-xs text-neutral-500">
+            Sites that AI answers in your category keep citing are where being mentioned or listed matters most.
+          </p>
+        </Panel>
+      )}
+
+      {report.representation.length > 0 && (
+        <Panel title="How the answers describe the brand">
+          {report.official_descriptions.length > 0 && (
+            <blockquote className="mb-3 border-l-2 border-neutral-300 pl-3 text-sm text-neutral-600">{report.official_descriptions[0]}</blockquote>
+          )}
+          <ul className="space-y-2 text-sm">
+            {report.representation.map((item, i) => (
+              <li key={i}>
+                <span className="text-xs text-neutral-500">
+                  {item.engine} · {languageName(item.language)} · {item.intent}
+                </span>
+                <p>{item.text}</p>
+              </li>
+            ))}
+          </ul>
+          <p className="mt-3 text-xs text-neutral-500">Check these against the facts. Wrong details are worth correcting on your site and in the places that cite you.</p>
+        </Panel>
+      )}
+
+      <Panel
+        title="Every answer"
+        actions={
+          !answers && (
+            <button
+              type="button"
+              className={secondaryButtonClass}
+              onClick={() => api<AnswerRow[]>(`/visibility/runs/${runId}/answers`).then(setAnswers).catch(() => undefined)}
+            >
+              Show
+            </button>
+          )
+        }
+      >
+        {answers ? (
+          <ul className="space-y-4 text-sm">
+            {answers.map((a) => (
+              <li key={a.id} className="space-y-1">
+                <p className="text-xs text-neutral-500">
+                  {a.engine} · {languageName(a.language)} · {a.intent} · answer {a.sample} · {a.outcome}
+                </p>
+                <p className="font-medium">{a.prompt}</p>
+                {a.error ? <p className="text-red-700">{a.error}</p> : <p className="whitespace-pre-wrap">{a.text}</p>}
+                {a.citations && a.citations.length > 0 && (
+                  <p className="text-xs text-neutral-500">Cites: {[...new Set(a.citations.map((c) => c.domain))].join(", ")}</p>
+                )}
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p className="text-sm text-neutral-500">The full text of every answer, as the engines gave it.</p>
+        )}
+      </Panel>
+
+      {report.errors.length > 0 && (
+        <Panel title="Errors">
+          <ul className="space-y-1 text-sm">
+            {report.errors.map((e, i) => (
+              <li key={i}>
+                {e.engine} · {e.intent} ({e.language}): {e.error}
+              </li>
+            ))}
+          </ul>
+        </Panel>
+      )}
+
+      <p className="text-xs text-neutral-500">
+        Spent about {usd(report.cost.spent_usd)}
+        {report.cost.estimated_usd !== null && ` (estimated ${usd(report.cost.estimated_usd)})`}. {report.cost.note}
+      </p>
+    </div>
+  );
+}

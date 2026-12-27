@@ -43,7 +43,7 @@ Tracks the v0 requirements from the product requirements document (IDs `V0-xxx`)
 | Core Web Vitals | Server | PageSpeed Insights (a key from Settings gives a reliable quota) |
 | llms.txt generator, AI crawler rules, snippet preview, Open Graph, structured data generator | Browser | none |
 
-## AI connections (done; not yet used by any feature)
+## AI connections (done)
 
 Anthropic (`ant auth login` sign-in or API key), OpenAI, Gemini, OpenRouter (browser sign-in with OAuth PKCE, or key) and Ollama, plus a PageSpeed Insights key. Connect from Settings or with `indexa connect`. Keys are checked with one read-only request and stored in the OS credential store via `keyring`; environment variables take priority.
 
@@ -53,20 +53,24 @@ Anthropic (`ant auth login` sign-in or API key), OpenAI, Gemini, OpenRouter (bro
 
 Still to do: final visual design, saved reports, an end-to-end browser test suite, and the release build that bundles the interface into the wheel.
 
-## Phase 2: intelligence engine (next)
+## Phase 2: intelligence engine (AI visibility done; the rest next)
 
-| ID | Requirement |
-|---|---|
-| V0-022 | Provider abstraction with capability profiles (answers, grounding, citations, location, model IDs). Credentials and connection checks exist; requests and capability profiles don't yet. |
-| V0-023 | Repeated AI sampling, each sample stored independently |
-| V0-024 | Citation extraction (URLs and domains) |
-| V0-025 | Brand name and alias matching |
-| V0-026 | Brand representation compared with a user-supplied brand profile |
-| V0-027 | Prompt pack loader (YAML, validated) |
-| V0-028 | Paired-language prompts sharing intent IDs (English / Hindi / Hinglish) |
-| V0-019, V0-020 | Skill execution on pre-fetched data, with output validation |
-| V0-021 | AI-generated fixes. Each audit rule already includes a deterministic recommendation. |
-| V0-029 | Experiment data format |
+`indexa visibility`, the **AI visibility tracker** tool in the app, and two read-only MCP tools. Code in `src/indexa/visibility/`; packs in `src/indexa/prompt_packs/`.
+
+| ID | Requirement | Status |
+|---|---|---|
+| V0-022 | Provider abstraction with capability profiles | Done: Claude (Messages API, `web_search_20260318`), OpenAI (Responses API, `web_search`), Gemini (Interactions API, `google_search`), OpenRouter (`web` plugin, any model including Perplexity Sonar), Ollama (no search). Capabilities and prices in `pricing.json`. |
+| V0-023 | Repeated sampling, each sample stored independently | Done: interleaved, JSONL per run, usage ledger per call (PRD §8.6). Retries 3× with backoff and jitter; credential and quota errors stop that engine. |
+| V0-024 | Citation extraction (URLs and domains) | Done: cited sources and consulted sources kept apart; Gemini redirect URLs resolved to the titled site. |
+| V0-025 | Brand name and alias matching | Done: whole-word, case-insensitive, Unicode-normalised; brand domain counts too. |
+| V0-026 | Brand representation against the brand profile | Partial: sentences naming the brand are collected beside the official description for a person to compare. No automatic judgement. |
+| V0-027 | Prompt pack loader (YAML, validated) | Done: every problem reported at once; four built-in packs, CC BY 4.0. |
+| V0-028 | Paired-language prompts sharing intent IDs | Done: packs declare languages and every intent must have each one; per-language variable values (`city@hi`). Hindi and Hinglish translations are drafts awaiting a fluent speaker's review. |
+| V0-019, V0-020 | Skill execution on pre-fetched data, with output validation | Next |
+| V0-021 | AI-generated fixes. Each audit rule already includes a deterministic recommendation. | Next |
+| V0-029 | Experiment data format | Next |
+
+Not verified against live APIs yet: every adapter is tested against each provider's documented request and response format (checked 2026-12-20), but no real key has been used. Perplexity's own API is not used directly: it retired Sonar chat completions on 2026-09-27 for a newer Agent API, so Perplexity goes through OpenRouter for now.
 
 ## Known gaps in the audit module
 

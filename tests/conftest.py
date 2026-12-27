@@ -57,6 +57,14 @@ def isolated_credentials(monkeypatch, tmp_path) -> MemoryKeyring:
     monkeypatch.setattr(links, "_which", lambda name: None)
     monkeypatch.delenv("CODEX_HOME", raising=False)
     monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
+    # AI visibility: no live price lookups, and an empty price cache per test.
+    from indexa.visibility import costs
+
+    async def no_live_prices(**_):
+        return False
+
+    monkeypatch.setattr(costs, "refresh_openrouter_rates", no_live_prices)
+    monkeypatch.setattr(costs, "_live_cache", {"at": 0.0, "rates": {}})
     yield store
     keyring.set_keyring(previous)
 FILLER = (
