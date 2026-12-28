@@ -9,7 +9,7 @@ npm run lint
 npm run build      # writes a static site to out/, for any static host
 ```
 
-It's published at https://indexa-ochre.vercel.app from the Vercel project `indexa`. To publish a new version, run `npx vercel deploy --prod` in this folder. The project's `NEXT_PUBLIC_SITE_URL` setting holds the address, so change it there if the domain changes, then publish again.
+It's published at https://indexa-ochre.vercel.app by the Vercel project `indexa`, which rebuilds it on every push to `main`. The project's `NEXT_PUBLIC_SITE_URL` setting holds the address, so change it there if the domain changes, then redeploy.
 
 To publish it elsewhere, set `NEXT_PUBLIC_SITE_URL` (for example `https://indexa.example`) when building for a real domain. Canonical links, the sitemap, `llms.txt` and share images use it.
 
