@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import subprocess
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -38,6 +39,20 @@ class MemoryKeyring(KeyringBackend):
         del self.items[(service, username)]
 
 
+class FakeScheduler:
+    """Stands in for schtasks, launchctl and crontab: records each command and answers "nothing there"."""
+
+    def __init__(self) -> None:
+        self.calls: list[tuple[list[str], str | None]] = []
+        self.answers: list[subprocess.CompletedProcess] = []
+
+    def __call__(self, args, input=None):
+        self.calls.append((list(args), input))
+        if self.answers:
+            return self.answers.pop(0)
+        return subprocess.CompletedProcess(args, 1, "", "not found")
+
+
 @pytest.fixture(autouse=True)
 def isolated_credentials(monkeypatch, tmp_path) -> MemoryKeyring:
     """Every test: an empty in-memory keyring, a temporary settings folder, and
@@ -65,6 +80,11 @@ def isolated_credentials(monkeypatch, tmp_path) -> MemoryKeyring:
 
     monkeypatch.setattr(costs, "refresh_openrouter_rates", no_live_prices)
     monkeypatch.setattr(costs, "_live_cache", {"at": 0.0, "rates": {}})
+    # Scheduled runs: never read or change the real Task Scheduler, launchd agents or crontab.
+    from indexa.visibility import schedule
+
+    monkeypatch.setattr(schedule, "_run", FakeScheduler())
+    monkeypatch.setattr(schedule, "_home", lambda: tmp_path / "home")
     yield store
     keyring.set_keyring(previous)
 FILLER = (

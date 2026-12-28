@@ -95,6 +95,13 @@ indexa visibility report <run-id> -o report.md
 indexa visibility compare <earlier-id> <later-id>   # what changed, with 95% intervals
 indexa visibility trend Acme                  # every run for a brand, oldest first
 
+# Repeat a run every week, 2 weeks or month, within limits you set
+indexa visibility schedule add --site acme.com --pack global-saas --var category="CRM software" \
+    --var audience="small agencies" --every month --limit 2.00   # shows the estimate and asks first
+indexa visibility schedule list               # next runs, last results, this month's spending
+indexa visibility schedule limit 10           # all scheduled runs together: at most $10 a month
+indexa visibility schedule background on      # also run due schedules while Indexa is closed
+
 # Paste mode: measure the apps themselves, for free
 indexa visibility paste --site acme.com --pack global-saas --var category="CRM software" \
     --var audience="small agencies" --app chatgpt --app perplexity -o answers.md
@@ -109,6 +116,7 @@ Or open **AI visibility** in the app. It asks the engines you've connected: Clau
 - **Cost control.** You see an estimate before anything is sent; by default a run stops once it spends twice that. Rates and their sources are in [`pricing.json`](src/indexa/visibility/pricing.json), and estimates use your own past usage once there's enough of it.
 - **Paste mode, for the apps themselves.** ChatGPT, Perplexity, Gemini, Copilot and the other consumer apps can't be measured automatically without breaking their terms, so Indexa shows you the questions, you ask them in the app, and you paste the answers back (in the app, or into a file from `indexa visibility paste`). It costs nothing and measures what customers see, though with fewer answers the ranges are wider. Links in the copied answer, and any you paste from the app's list of sources, count as citations.
 - **Change over time.** Run the same pack again later ("Run again" in the app) and compare: Indexa compares only the questions both runs asked of the same engine, and calls a change up or down only when its 95% interval excludes zero. Each report in the app shows every run for the brand and compares this run with any other.
+- **Scheduled runs.** Choose "Repeat" when you check a run's cost (or use `indexa visibility schedule add`) to ask the same questions every week, 2 weeks or month. Each run stops at the limit you set; before each one the cost is estimated again, and if it's over the limit, or an engine is no longer connected, that run is skipped and the reason shown. An optional monthly limit covers all scheduled runs together, counting a run in progress at its full limit, so it can't be exceeded. Schedules run while Indexa is open; turn on background runs to add an hourly check to Windows Task Scheduler, launchd or cron instead, and turn it off the same way. Background runs use keys saved with `indexa connect` or in Settings: a key that's only in an environment variable of your terminal isn't available to them.
 - **API, not the apps.** Results describe what provider APIs answered in this sample. ChatGPT, Claude.ai, Gemini and Perplexity's own apps may answer differently.
 
 A brand profile is YAML or JSON with `brand_name`, `website`, `aliases`, `competitors` (`name`, `website`, `aliases`), and optionally `products`, `services`, `markets` and `official_descriptions`.

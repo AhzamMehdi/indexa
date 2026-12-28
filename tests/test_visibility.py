@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import time
 
 import httpx
@@ -703,6 +704,13 @@ def test_store_lists_runs_and_marks_interrupted_ones():
     store.append_sample(run["id"], {"engine": SONAR.id})
     (store.run_dir(run["id"]) / "samples.jsonl").open("a", encoding="utf-8").write('{"cut short')
     assert len(store.load_samples(run["id"])) == 1
+    # Its record changed just now, so another process may still be running it: left alone, shown as live.
+    store.mark_interrupted()
+    assert store.load_run(run["id"])["status"] == "running" and store.running_elsewhere(run["id"])
+    # Twenty minutes without a change: whoever ran it is gone.
+    old = time.time() - 20 * 60
+    os.utime(store.run_dir(run["id"]) / "run.json", (old, old))
+    assert not store.running_elsewhere(run["id"])
     store.mark_interrupted()
     listed = store.list_runs()
     assert listed[0]["id"] == run["id"] and listed[0]["status"] == "stopped"

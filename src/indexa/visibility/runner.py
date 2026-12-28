@@ -237,6 +237,8 @@ async def execute(
 
     async def worker() -> None:
         while queue:
+            if not cancel.is_set() and store.stop_requested(run["id"]):
+                cancel.set()  # Stop pressed in the app while another process (the background check) runs this
             if cancel.is_set():
                 stop.setdefault("reason", "cancelled")
                 return

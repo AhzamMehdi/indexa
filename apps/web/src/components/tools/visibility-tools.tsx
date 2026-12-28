@@ -92,7 +92,25 @@ type RunState = {
   status: string;
   progress: { planned: number; done: number; answered: number; errors: number; skipped: number; spent_usd: number; engine_errors: Record<string, string> };
   report: Report;
+  schedule_id?: string | null;
 };
+type Every = "week" | "2weeks" | "month";
+type ScheduleEvent = { at: string; kind: string; reason?: string; run_id?: string; how?: string };
+type Schedule = {
+  id: string;
+  label: string;
+  every: Every;
+  every_label: string;
+  cap_usd: number;
+  enabled: boolean;
+  next_run_at: string;
+  created_at: string;
+  brand: string | null;
+  last: { run_id: string; status: string; spent_usd: number | null; created_at: string } | null;
+  events: ScheduleEvent[];
+};
+type Background = { supported: boolean; method: string | null; installed: boolean; command: string };
+type SchedulesView = { schedules: Schedule[]; monthly_limit_usd: number | null; month_spent_usd: number; background: Background };
 type RunSummary = {
   id: string;
   created_at: string;
@@ -104,6 +122,7 @@ type RunSummary = {
   mode?: string;
   done?: number | null;
   planned?: number | null;
+  schedule_id?: string | null;
 };
 type AppInfo = { id: string; label: string; url: string | null };
 type Slot = {
@@ -142,6 +161,8 @@ const LANGUAGE_NAMES: Record<string, string> = { en: "English", hi: "Hindi", "hi
 const languageName = (tag: string) => LANGUAGE_NAMES[tag] ?? tag;
 const usd = (value: number) => (value < 0.1 && value > 0 ? `$${value.toFixed(3)}` : `$${value.toFixed(2)}`);
 const pct = (value: number | null) => (value === null ? "–" : `${Math.round(value * 100)}%`);
+const when = (iso: string) => new Date(iso).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+const EVERY: Record<Every, string> = { week: "every week", "2weeks": "every 2 weeks", month: "every month" };
 
 /** Engines offered in the form: one row per provider, and one per suggested OpenRouter model. */
 function engineRows(engines: EngineInfo[]) {
@@ -199,7 +220,14 @@ export function AiVisibilityTracker() {
   const [busy, setBusy] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [runId, setRunId] = useState<string | null>(null);
+  const [repeatEvery, setRepeatEvery] = useState<Every | "">("");
+  const [schedules, setSchedules] = useState<SchedulesView | null>(null);
 
+  const loadSchedules = useCallback(() => {
+    api<SchedulesView>("/visibility/schedules")
+      .then(setSchedules)
+      .catch(() => undefined);
+  }, []);
   const loadRuns = useCallback(() => {
     api<{ runs: RunSummary[]; active: string | null }>("/visibility/runs")
       .then((data) => {
@@ -207,7 +235,8 @@ export function AiVisibilityTracker() {
         if (data.active) setRunId((current) => current ?? data.active);
       })
       .catch(() => undefined);
-  }, []);
+    loadSchedules();
+  }, [loadSchedules]);
 
   useEffect(() => {
     Promise.all([api<Pack[]>("/visibility/packs"), api<EngineInfo[]>("/visibility/engines"), api<{ apps: AppInfo[]; tips: string[] }>("/visibility/apps")])
@@ -287,9 +316,11 @@ export function AiVisibilityTracker() {
         ...body(),
         accept_estimate_usd: estimate.total_usd,
         budget_usd: Number.isFinite(amount) && amount > 0 ? amount : null,
+        repeat: repeatEvery || null,
       });
       setRunId(started.id);
       setEstimate(null);
+      setRepeatEvery("");
       loadRuns();
     } catch (error) {
       setFormError(error instanceof Error ? error.message : String(error));
@@ -578,12 +609,26 @@ export function AiVisibilityTracker() {
           {busy ? "Estimating…" : "Estimate the cost"}
         </button>
       ) : (
-        <EstimatePanel estimate={estimate} budget={budget} setBudget={setBudget} busy={busy} onStart={start} onCancel={() => setEstimate(null)} />
+        <EstimatePanel
+          estimate={estimate}
+          budget={budget}
+          setBudget={setBudget}
+          repeatEvery={repeatEvery}
+          setRepeatEvery={setRepeatEvery}
+          busy={busy}
+          onStart={start}
+          onCancel={() => setEstimate(null)}
+        />
       )}
 
       <div id="run-view" className="scroll-mt-4">
         {runId && <RunView key={runId} runId={runId} tips={tips} onFinished={loadRuns} onRepeat={repeat} />}
       </div>
+
+      {/* Shown while background runs are on even with no schedules, so they can always be turned off. */}
+      {schedules && (schedules.schedules.length > 0 || schedules.background.installed) && (
+        <SchedulesPanel view={schedules} onChanged={loadRuns} onShowRun={showRun} />
+      )}
 
       {runs.length > 0 && (
         <Panel title="Past runs">
@@ -597,6 +642,7 @@ export function AiVisibilityTracker() {
                 <Badge tone={r.status === "complete" ? "good" : r.status === "running" || r.status === "open" ? "neutral" : "warning"}>
                   {r.status === "open" ? "pasting" : r.status}
                 </Badge>
+                {r.schedule_id && <Badge>scheduled</Badge>}
                 <span className="text-neutral-500">{r.engines.join(", ")}</span>
                 {r.mode === "manual" ? (
                   <span className="text-neutral-500">
@@ -618,6 +664,8 @@ function EstimatePanel({
   estimate,
   budget,
   setBudget,
+  repeatEvery,
+  setRepeatEvery,
   busy,
   onStart,
   onCancel,
@@ -625,11 +673,23 @@ function EstimatePanel({
   estimate: Estimate;
   budget: string;
   setBudget: (value: string) => void;
+  repeatEvery: Every | "";
+  setRepeatEvery: (value: Every | "") => void;
   busy: boolean;
   onStart: () => void;
   onCancel: () => void;
 }) {
   const blocked = estimate.problems.length > 0;
+  const limit = Number.parseFloat(budget);
+  const hasLimit = Number.isFinite(limit) && limit > 0;
+  // A schedule spends money while nobody is watching, so it needs a limit, and one the estimate fits under.
+  const repeatProblem = !repeatEvery
+    ? null
+    : !hasLimit
+      ? "Set a spending limit to repeat this run: each scheduled run stops there."
+      : limit < estimate.total_usd
+        ? `The limit is below the estimate (~${usd(estimate.total_usd)}), so every scheduled run would be skipped. Raise it.`
+        : null;
   return (
     <Panel title="4. Check the cost">
       <p className="mb-3 text-sm">
@@ -679,14 +739,211 @@ function EstimatePanel({
       )}
       <div className="mt-4 flex flex-wrap items-end gap-3">
         <Field label="Stop when spending reaches (USD)" hint="Answers already in progress finish, so it can go slightly over.">
-          <input className={`${inputClass} w-40`} inputMode="decimal" value={budget} onChange={(e) => setBudget(e.target.value)} placeholder="no limit" />
+          <input
+            className={`${inputClass} w-40`}
+            inputMode="decimal"
+            value={budget}
+            onChange={(e) => setBudget(e.target.value)}
+            placeholder={repeatEvery ? "required" : "no limit"}
+          />
         </Field>
-        <button type="button" className={buttonClass} disabled={busy || blocked} onClick={onStart}>
-          {busy ? "Starting…" : `Start: ~${usd(estimate.total_usd)}`}
+        <Field label="Repeat" hint="Asks again on its own, within the limit.">
+          <select className={`${inputClass} w-44`} value={repeatEvery} onChange={(e) => setRepeatEvery(e.target.value as Every | "")}>
+            <option value="">Just this once</option>
+            <option value="week">Every week</option>
+            <option value="2weeks">Every 2 weeks</option>
+            <option value="month">Every month</option>
+          </select>
+        </Field>
+        <button type="button" className={buttonClass} disabled={busy || blocked || !!repeatProblem} onClick={onStart}>
+          {busy ? "Starting…" : repeatEvery ? `Start and repeat: ~${usd(estimate.total_usd)} a run` : `Start: ~${usd(estimate.total_usd)}`}
         </button>
         <button type="button" className={secondaryButtonClass} onClick={onCancel}>
           Change something
         </button>
+      </div>
+      {repeatEvery && (
+        <div className="mt-3 text-sm">
+          {repeatProblem ? (
+            <ErrorNote message={repeatProblem} />
+          ) : (
+            <p className="text-neutral-600 dark:text-neutral-400">
+              This run starts now, then the same questions are asked again {EVERY[repeatEvery]}. Each run stops at {usd(limit)}.
+              Before each one the cost is estimated again: if it&apos;s over {usd(limit)}, or an engine is no longer connected,
+              that run is skipped and the reason shown under Schedules. Scheduled runs happen while Indexa is open, or in the
+              background if you turn that on under Schedules.
+            </p>
+          )}
+        </div>
+      )}
+    </Panel>
+  );
+}
+
+// -- schedules ------------------------------------------------------------------
+
+function SchedulesPanel({ view, onChanged, onShowRun }: { view: SchedulesView; onChanged: () => void; onShowRun: (id: string) => void }) {
+  // A message shows next to what it's about: a schedule (its ID), "limit" or "background".
+  const [note, setNote] = useState<{ at: string; text: string; ok: boolean } | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [removing, setRemoving] = useState<string | null>(null);
+  const [limit, setLimit] = useState(view.monthly_limit_usd ? view.monthly_limit_usd.toFixed(2) : "");
+
+  const act = async (at: string, key: string, run: () => Promise<unknown>, after?: (result: unknown) => string | void) => {
+    setBusy(key);
+    setNote(null);
+    try {
+      const result = await run();
+      const text = after?.(result);
+      if (text) setNote({ at, text, ok: true });
+      onChanged();
+    } catch (e) {
+      setNote({ at, text: e instanceof Error ? e.message : String(e), ok: false });
+    } finally {
+      setBusy(null);
+    }
+  };
+  const saveLimit = () => {
+    const amount = Number.parseFloat(limit);
+    const value = limit.trim() === "" ? null : amount;
+    if (value !== null && !(Number.isFinite(value) && value > 0))
+      return setNote({ at: "limit", text: "Enter an amount in US dollars, or leave it empty for no monthly limit.", ok: false });
+    act("limit", "limit", () => api("/visibility/schedules/limit", { monthly_limit_usd: value }), () =>
+      value === null ? "No monthly limit for scheduled runs." : `Scheduled runs can spend at most ${usd(value)} a month.`,
+    );
+  };
+  const noteFor = (at: string) =>
+    note?.at === at ? (
+      note.ok ? (
+        <p className="mt-2 text-sm text-emerald-700 dark:text-emerald-300">{note.text}</p>
+      ) : (
+        <div className="mt-2">
+          <ErrorNote message={note.text} />
+        </div>
+      )
+    ) : null;
+  const background = view.background;
+
+  return (
+    <Panel title="Schedules">
+      {view.schedules.length === 0 && (
+        <p className="text-sm text-neutral-600 dark:text-neutral-400">
+          No schedules. To add one, choose how often to repeat when you check the cost of a run.
+        </p>
+      )}
+      <ul className="divide-y divide-neutral-200 text-sm dark:divide-neutral-800">
+        {view.schedules.map((s) => {
+          const latest = s.events[0];
+          return (
+            <li key={s.id} className="space-y-1 py-3">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="font-medium">{s.label}</span>
+                <Badge tone={s.enabled ? "good" : "neutral"}>{s.enabled ? s.every_label : "paused"}</Badge>
+              </div>
+              <p className="text-neutral-600 dark:text-neutral-400">
+                Up to {usd(s.cap_usd)} a run · {s.enabled ? `next run ${when(s.next_run_at)}` : "won't run until resumed"}
+                {s.last && (
+                  <>
+                    {" · last run "}
+                    <button type="button" className="underline" onClick={() => onShowRun(s.last!.run_id)}>
+                      {when(s.last.created_at)}
+                    </button>
+                    {`: ${s.last.status}${typeof s.last.spent_usd === "number" ? `, ${usd(s.last.spent_usd)}` : ""}`}
+                  </>
+                )}
+              </p>
+              {latest?.kind === "skipped" && (
+                <p className="text-amber-700 dark:text-amber-300">
+                  Skipped {when(latest.at)}: {latest.reason}
+                </p>
+              )}
+              <div className="flex flex-wrap gap-2 pt-1">
+                <button
+                  type="button"
+                  className={secondaryButtonClass}
+                  disabled={busy !== null}
+                  onClick={() =>
+                    act(s.id, `run-${s.id}`, () => api<{ id: string }>(`/visibility/schedules/${s.id}/run`, {}), (r) => {
+                      onShowRun((r as { id: string }).id);
+                    })
+                  }
+                >
+                  {busy === `run-${s.id}` ? "Starting…" : "Run now"}
+                </button>
+                <button
+                  type="button"
+                  className={secondaryButtonClass}
+                  disabled={busy !== null}
+                  onClick={() => act(s.id, `pause-${s.id}`, () => api(`/visibility/schedules/${s.id}/${s.enabled ? "pause" : "resume"}`, {}))}
+                >
+                  {s.enabled ? "Pause" : "Resume"}
+                </button>
+                {removing === s.id ? (
+                  <>
+                    <span className="self-center">Remove this schedule? Its runs stay.</span>
+                    <button type="button" className={secondaryButtonClass} disabled={busy !== null} onClick={() => act(s.id, `remove-${s.id}`, () => api(`/visibility/schedules/${s.id}`, undefined, "DELETE"), () => setRemoving(null))}>
+                      Yes, remove
+                    </button>
+                    <button type="button" className={secondaryButtonClass} onClick={() => setRemoving(null)}>
+                      Keep it
+                    </button>
+                  </>
+                ) : (
+                  <button type="button" className={secondaryButtonClass} disabled={busy !== null} onClick={() => setRemoving(s.id)}>
+                    Remove
+                  </button>
+                )}
+              </div>
+              {noteFor(s.id)}
+            </li>
+          );
+        })}
+      </ul>
+
+      <div className="mt-4 flex flex-wrap items-end gap-3 border-t border-neutral-200 pt-4 dark:border-neutral-800">
+        <Field
+          label="Monthly limit for all scheduled runs (USD)"
+          hint={`This month: ${usd(view.month_spent_usd)} spent or set aside for runs in progress. A run that could go past the limit is skipped.`}
+        >
+          <input className={`${inputClass} w-40`} inputMode="decimal" value={limit} onChange={(e) => setLimit(e.target.value)} placeholder="no limit" />
+        </Field>
+        <button type="button" className={secondaryButtonClass} disabled={busy !== null} onClick={saveLimit}>
+          Save limit
+        </button>
+      </div>
+      {noteFor("limit")}
+
+      <div className="mt-4 border-t border-neutral-200 pt-4 text-sm dark:border-neutral-800">
+        <p className="font-medium">Background runs: {background.installed ? "on" : "off"}</p>
+        {!background.supported ? (
+          <p className="mt-1 text-neutral-600 dark:text-neutral-400">Not available on this system: schedules run while Indexa is open.</p>
+        ) : background.installed ? (
+          <p className="mt-1 text-neutral-600 dark:text-neutral-400">
+            {background.method} checks every hour, while you&apos;re signed in to this computer, and runs any schedule that&apos;s due,
+            even when Indexa is closed.
+          </p>
+        ) : (
+          <p className="mt-1 text-neutral-600 dark:text-neutral-400">
+            Schedules run only while Indexa is open (it checks every 10 minutes). Turning this on adds an hourly task to{" "}
+            {background.method} on this computer that runs <code className="text-xs">indexa visibility schedule run-due</code>,
+            so due runs happen even when Indexa is closed. You can turn it off here at any time.
+          </p>
+        )}
+        {background.supported && (
+          <button
+            type="button"
+            className={`${secondaryButtonClass} mt-2`}
+            disabled={busy !== null}
+            onClick={() =>
+              act("background", "background", () => api<{ message: string }>("/visibility/schedules/background", { enabled: !background.installed }), (r) =>
+                (r as { message: string }).message,
+              )
+            }
+          >
+            {busy === "background" ? "Working…" : background.installed ? "Turn background runs off" : "Turn background runs on"}
+          </button>
+        )}
+        {noteFor("background")}
       </div>
     </Panel>
   );
@@ -998,7 +1255,7 @@ function VisibilityReport({ report, runId, onRepeat, onReopen }: { report: Repor
             {report.representation.map((item, i) => (
               <li key={i}>
                 <span className="text-xs text-neutral-500">
-                  {item.engine} · {languageName(item.language)} · {item.intent}
+                  {engineLabels[item.engine] ?? item.engine} · {languageName(item.language)} · {item.intent}
                 </span>
                 <p>{item.text}</p>
               </li>

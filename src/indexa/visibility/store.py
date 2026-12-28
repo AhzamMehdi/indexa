@@ -13,6 +13,7 @@ import json
 import os
 import re
 import secrets
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -113,14 +114,39 @@ def list_runs(limit: int = 50) -> list[dict[str, Any]]:
                 "planned": run.get("planned"),
                 "done": run.get("done"),
                 "mode": run.get("mode", "api"),
+                "schedule_id": run.get("schedule_id"),
                 "spent_usd": run.get("spent_usd"),
             }
         )
     return out
 
 
+ALIVE_SECONDS = 15 * 60  # a running run saves after every answer, and one answer can take ~10 minutes with retries
+
+
+def running_elsewhere(run_id: str) -> bool:
+    """True if the run is "running" and its record changed recently: another process (the background check,
+    or a second copy of the app) is working on it."""
+    path = run_dir(run_id) / "run.json"
+    try:
+        run = json.loads(path.read_text(encoding="utf-8"))
+        return run.get("status") == "running" and time.time() - path.stat().st_mtime < ALIVE_SECONDS
+    except (OSError, ValueError):
+        return False
+
+
+def request_stop(run_id: str) -> None:
+    """Ask whichever process runs this to stop before its next question."""
+    (run_dir(run_id) / "stop").touch()
+
+
+def stop_requested(run_id: str) -> bool:
+    return (run_dir(run_id) / "stop").exists()
+
+
 def mark_interrupted() -> None:
-    """Runs left "running" by a closed app can't resume; say so."""
+    """Runs left "running" by a closed app can't resume; say so. Runs that are still being worked on by
+    another process (their record changed in the last 15 minutes) are left alone."""
     root = runs_dir()
     if not root.is_dir():
         return
@@ -129,6 +155,8 @@ def mark_interrupted() -> None:
             continue
         try:
             run = json.loads((path / "run.json").read_text(encoding="utf-8"))
+            if time.time() - (path / "run.json").stat().st_mtime < ALIVE_SECONDS:
+                continue
         except (OSError, ValueError):
             continue
         if run.get("status") == "running":

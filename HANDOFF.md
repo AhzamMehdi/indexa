@@ -26,7 +26,7 @@ indexa                                  # opens http://localhost:8484
 Checks to run before committing:
 
 ```bash
-pytest -q                               # 280 tests, all passing at handoff
+pytest -q                               # 305 tests, all passing at handoff
 cd apps/web && npm run lint && npm run build
 ```
 
@@ -40,7 +40,7 @@ cd apps/web && npm run lint && npm run build
 | `src/indexa/server/visibility_api.py` | `/api/visibility/*`: packs, engines, estimate, runs (needs the accepted estimate), progress, reports |
 | `src/indexa/server/launch.py` | `indexa` / `indexa ui`: picks a port, opens the browser |
 | `src/indexa/ai/` | AI connections: provider list, OS keychain storage, key checks, OpenRouter OAuth (PKCE), app linking |
-| `src/indexa/visibility/` | AI visibility: `packs` (YAML loader), `brand` (profiles, matching), `engines` (one adapter per provider), `runner` (sampling, retries, budget), `manual` (paste mode: answers pasted from the apps, and the answers file), `analysis` (mentions, citations, report), `compare` (change between runs, trend), `stats` (Wilson intervals), `costs` + `pricing.json`, `store` (runs and usage ledger), `report` (Markdown), `commands` (CLI) |
+| `src/indexa/visibility/` | AI visibility: `packs` (YAML loader), `brand` (profiles, matching), `engines` (one adapter per provider), `runner` (sampling, retries, budget), `manual` (paste mode: answers pasted from the apps, and the answers file), `schedule` (scheduled runs, limits, the OS scheduler entry), `analysis` (mentions, citations, report), `compare` (change between runs, trend), `stats` (Wilson intervals), `costs` + `pricing.json`, `store` (runs and usage ledger), `report` (Markdown), `commands` (CLI) |
 | `src/indexa/prompt_packs/` | Built-in packs (CC BY 4.0): `global-saas`, `global-local-services`, `india-local-services`, `india-d2c` |
 | `src/indexa/mcp_server.py` | `indexa mcp`: 12 read-only MCP tools |
 | `src/indexa/cli.py` | All commands (`visibility` lives in `visibility/commands.py`) |
@@ -51,13 +51,13 @@ cd apps/web && npm run lint && npm run build
 ## State at handoff
 
 - **Git:** branch `main`, remote `origin` = github.com/AhzamMehdi/indexa (**private**), everything pushed.
-- **Done:** phase 1 audit engine and CLI, local app with 15 tools, Settings page, AI connections, MCP server and app linking, and phase 2 AI visibility (V0-022 to V0-028; V0-026 partial), including comparing runs over time and a paste mode for the consumer apps. Details: [docs/roadmap.md](docs/roadmap.md).
+- **Done:** phase 1 audit engine and CLI, local app with 15 tools, Settings page, AI connections, MCP server and app linking, and phase 2 AI visibility (V0-022 to V0-028; V0-026 partial), including comparing runs over time, a paste mode for the consumer apps, and scheduled runs. Details: [docs/roadmap.md](docs/roadmap.md).
 - **Styling is a placeholder**: plain Tailwind in `apps/web/src/components/ui.tsx`. The user said they will change the visuals later.
 
 ## Open items, in rough priority order
 
 1. **Run AI visibility against the real APIs.** Every engine adapter is tested against the provider's documented request and response format (checked 2026-12-20), and the whole app flow was run against a fake OpenRouter, but no real key has been used. The user needs to connect a provider first. Start small: `indexa visibility run --site <site> --pack global-saas --var category=... --var audience=... --samples 1 --engine <one engine>`. Then check: the Gemini Interactions API response (only its documented sample was available, and its usage fields beyond total input/output tokens are unknown), Gemini's citation URLs (redirect or direct), OpenRouter's annotations for `perplexity/sonar`, and how far the estimates are from real usage.
-2. **Scheduled runs.** Comparing runs exists; running a pack on a schedule (say monthly) doesn't. Because each run spends money, a schedule needs a standing budget the user sets, and it should stop rather than exceed it. The app only runs while `indexa` is open, so this probably means an OS scheduler entry calling `indexa visibility run --yes --budget ...`.
+2. **Try background runs for real.** Scheduled runs are built and tested, but the OS scheduler entry (`indexa visibility schedule background on`) has only been tested with `schtasks`, `launchctl` and `crontab` replaced by fakes. Installing it changes the user's Task Scheduler, so ask first; check it appears as "Indexa scheduled runs", that `pythonw.exe` runs without a window, and that a due schedule runs from it (see `schedule.log` in the data folder).
 3. **Try app linking in real sessions.** Tests cover the config edits, a stdio round trip and a live audit over MCP, but no real Claude Code, Codex, Cursor or Gemini session has used it yet. `indexa link claude-code` changes the user's Claude Code settings, so ask first.
 4. **Hindi and Hinglish prompts need a fluent speaker's review** (`india-*` packs, marked draft). Then mark them `reviewed`.
 5. **Release packaging.** The wheel must include the built UI (`src/indexa/ui/static`, git-ignored), `pricing.json` and the packs (already in package-data). Add a release workflow that runs `npm run build` before `python -m build`. Check that the name "indexa" is free on PyPI.
@@ -77,11 +77,12 @@ cd apps/web && npm run lint && npm run build
 - **MCP SDK v2:** use `from mcp.server.mcpserver import MCPServer`, not `FastMCP`, which is the v1 name. Called in-process, tools raise `ToolError` and return a `CallToolResult`; over the protocol an error becomes an error result. `indexa mcp` must never print to stdout.
 - **Anthropic SDK 2.x runs on `httpx2`**, not `httpx`: test transports for it must be `httpx2.MockTransport`. It sends the key in an `Authorization` header, and API version `2026-10-21`.
 - **Paste runs are `status: "open"`** until finished, so `store.mark_interrupted()` (which only touches `"running"`) leaves them alone. Their samples are rewritten whole on each save (`store.save_samples`), because an answer can be edited or removed. Don't automate the consumer apps (browser automation or scraping of ChatGPT and the like): their terms forbid it, which is why paste mode exists.
+- **Scheduled runs spend money unattended.** Every schedule has a per-run limit (required, set when the person saw the estimate); the cost is re-estimated before each run and the run skipped if it's over. The monthly limit is checked inside `schedule.claim`, under the `schedules.lock` file, which also saves the run record so other processes count it at its full limit. Keep new ways of starting scheduled runs going through `prepare` and `claim`. Runs from the background check run in another process: the app shows them as running (`store.running_elsewhere`, record changed in the last 15 minutes) and Stop leaves a `stop` file the runner checks before each question. Tests replace `schedule._run` (`FakeScheduler` in `conftest.py`): never let a test or demo call the real `schtasks`, `launchctl` or `crontab`.
 - **Measurement integrity:** don't add the server-side `fallbacks` parameter to Claude requests. A fallback model would answer instead of the one being measured; refusals are recorded as outcomes. Web search is called directly (`allowed_callers: ["direct"]`) so every consulted result is in the response.
 - **Keys:** handle them only through `indexa.ai.credentials`. Never log them, put them in error messages or return them from an endpoint. Environment variables take priority over stored keys.
 - **Subscription sign-ins:** don't make Indexa call `claude -p`, `codex exec` or `cursor-agent` to power its own features. Anthropic's terms forbid routing requests through Pro, Max or Ultra plan credentials in third-party apps; OpenAI and Cursor have similar limits. Linking runs the other way, with the apps calling Indexa over MCP.
 - **Reports are Markdown built from outside text** (AI answers, error messages). Insert anything new through `report._escape`, so links, images and HTML in answers stay inert.
 - **Spending money:** visibility runs must always show an estimate and get a yes first. The app endpoint refuses a run costing more than 1.25× the accepted estimate; keep it that way. MCP tools only read runs.
-- **Tests must not touch real settings or the network.** `conftest.py` redirects `indexa.ai.links._home` and `_which`, sets `INDEXA_HOME`, and replaces `costs.refresh_openrouter_rates`. Keep new code going through those seams.
+- **Tests must not touch real settings or the network.** `conftest.py` redirects `indexa.ai.links._home` and `_which`, sets `INDEXA_HOME`, replaces `costs.refresh_openrouter_rates` and the OS scheduler commands (`schedule._run`). Keep new code going through those seams.
 - **Windows:** the user develops on Windows, with Git Bash and PowerShell. `.gitattributes` normalises line endings to LF. The CLI reconfigures stdout to UTF-8, so Hindi prints without crashing.
 - **Pushing:** git pushes with its own stored credential. The `gh` token lacks the `workflow` scope, so if a push that changes `.github/workflows/` is ever refused, run `gh auth refresh -h github.com -s workflow`.

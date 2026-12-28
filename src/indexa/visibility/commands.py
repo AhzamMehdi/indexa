@@ -29,17 +29,7 @@ def add_parser(sub: argparse._SubParsersAction) -> None:
         "is mentioned and its site cited. Shows the estimated cost and asks before sending anything.",
     )
     _add_brand_and_prompts(run)
-    engines = run.add_argument_group("engines")
-    engines.add_argument(
-        "--engine",
-        action="append",
-        default=[],
-        metavar="PROVIDER[:MODEL]",
-        help="e.g. anthropic, openai:gpt-6.3-astra, openrouter:perplexity/sonar, ollama:llama3.2 (default: every connected provider with web search)",
-    )
-    engines.add_argument("--samples", type=int, default=3, help="answers per prompt and engine (1-10, default 3)")
-    engines.add_argument("--country", help="two-letter country code to localise web search, e.g. IN")
-    engines.add_argument("--city", help="city to localise web search")
+    _add_engines(run)
     cost = run.add_argument_group("cost")
     cost.add_argument("--budget", type=float, help="stop once this many US dollars are spent (default: twice the estimate)")
     cost.add_argument("--no-budget", action="store_true", help="don't stop on spending")
@@ -68,6 +58,32 @@ def add_parser(sub: argparse._SubParsersAction) -> None:
     imp.add_argument("--keep-open", action="store_true", help="don't finish the run, so more answers can be added")
     imp.add_argument("--format", choices=FORMATS, default="text")
     imp.add_argument("-o", "--output", help="write the report to a file")
+
+    sched = actions.add_parser("schedule", help="repeat a run every week, 2 weeks or month, within a spending limit")
+    sched_actions = sched.add_subparsers(dest="schedule_command", metavar="<action>")
+    sched_actions.add_parser("list", help="show schedules, their next runs and this month's spending")
+    add = sched_actions.add_parser(
+        "add",
+        help="save a run to repeat (shows the estimated cost and asks first)",
+        description="Save a run to repeat. Each run stops at --limit; before each one the cost is estimated again, and "
+        "if it's over the limit, or an engine isn't connected, that run is skipped. The first run happens at the next "
+        "check: within the hour with background runs on, otherwise when Indexa is next open.",
+    )
+    _add_brand_and_prompts(add)
+    _add_engines(add)
+    repeat = add.add_argument_group("schedule")
+    repeat.add_argument("--every", choices=("week", "2weeks", "month"), required=True)
+    repeat.add_argument("--limit", type=float, help="most to spend on each run, in US dollars (default: twice the estimate)")
+    repeat.add_argument("-y", "--yes", action="store_true", help="don't ask before saving (for scripts)")
+    for name, about in (("pause", "stop a schedule running until resumed"), ("resume", "turn a paused schedule back on"), ("remove", "delete a schedule (its runs stay)")):
+        sched_actions.add_parser(name, help=about).add_argument("schedule_id")
+    limit = sched_actions.add_parser("limit", help="cap what all scheduled runs spend in a calendar month")
+    limit.add_argument("amount", help="US dollars, or none")
+    due = sched_actions.add_parser("run-due", help="run every schedule that's due now (what the hourly background check runs)")
+    due.add_argument("--quiet", action="store_true", help="no output; results go to the schedule log")
+    due.add_argument("--home", help=argparse.SUPPRESS)
+    background = sched_actions.add_parser("background", help="turn the hourly background check on or off")
+    background.add_argument("state", nargs="?", choices=("on", "off", "status"), default="status")
 
     actions.add_parser("runs", help="list saved runs")
 
@@ -109,6 +125,20 @@ def _add_brand_and_prompts(parser: argparse.ArgumentParser) -> None:
     prompts.add_argument("--language", action="append", default=[], help="only ask prompts in this language (repeatable)")
 
 
+def _add_engines(parser: argparse.ArgumentParser) -> None:
+    engines = parser.add_argument_group("engines")
+    engines.add_argument(
+        "--engine",
+        action="append",
+        default=[],
+        metavar="PROVIDER[:MODEL]",
+        help="e.g. anthropic, openai:gpt-6.3-astra, openrouter:perplexity/sonar, ollama:llama3.2 (default: every connected provider with web search)",
+    )
+    engines.add_argument("--samples", type=int, default=3, help="answers per prompt and engine (1-10, default 3)")
+    engines.add_argument("--country", help="two-letter country code to localise web search, e.g. IN")
+    engines.add_argument("--city", help="city to localise web search")
+
+
 def _err(message: str) -> None:
     print(f"indexa: {message}", file=sys.stderr)
 
@@ -128,6 +158,7 @@ def main(args: argparse.Namespace) -> int:
         "engines": _engines,
         "run": _run,
         "paste": _paste,
+        "schedule": _schedule,
         "import": _import,
         "runs": _runs,
         "report": _report,
@@ -358,7 +389,8 @@ def _runs(args: argparse.Namespace) -> int:
             spent = f"pasted {r.get('done') or 0}/{r.get('planned') or 0}"
         else:
             spent = f"${r['spent_usd']:.2f}" if isinstance(r.get("spent_usd"), (int, float)) else "–"
-        print(f"{r['id']}  {r['status']:<9} {r['brand'] or '?':<20} {r['pack'] or '':<40} {spent}")
+        scheduled = f"  ({r['schedule_id']})" if r.get("schedule_id") else ""
+        print(f"{r['id']}  {r['status']:<9} {r['brand'] or '?':<20} {r['pack'] or '':<40} {spent}{scheduled}")
     return EXIT_OK
 
 
@@ -480,4 +512,164 @@ def _import(args: argparse.Namespace) -> int:
         _write(report.to_markdown(built), args.output)
     else:
         _write(report.summary_text(built), args.output)
+    return EXIT_OK
+
+
+# -- schedules ------------------------------------------------------------------------
+
+
+def _when(iso: str) -> str:
+    from datetime import datetime
+
+    return datetime.fromisoformat(iso).astimezone().strftime("%d %b %Y, %H:%M")
+
+
+def _schedule(args: argparse.Namespace) -> int:
+    from indexa.visibility import schedule
+
+    action = args.schedule_command or "list"
+    try:
+        if action == "list":
+            return _schedule_list()
+        if action == "add":
+            return _schedule_add(args)
+        if action == "run-due":
+            return _schedule_run_due(args)
+        if action == "background":
+            if args.state == "on":
+                print(schedule.install_background())
+            elif args.state == "off":
+                print(schedule.uninstall_background())
+            else:
+                _print_background(schedule.background_status())
+            return EXIT_OK
+        if action == "limit":
+            amount = None if args.amount.strip().lower() in ("none", "off", "0") else float(args.amount)
+            schedule.set_monthly_limit(amount)
+            print(f"Scheduled runs can spend at most ${amount:.2f} a month." if amount else "No monthly limit for scheduled runs.")
+            return EXIT_OK
+        item = {"pause": schedule.pause, "resume": schedule.resume}.get(action)
+        if item:
+            changed = item(args.schedule_id)
+            print(f"{changed['id']} {'resumed: next run ' + _when(changed['next_run_at']) if changed['enabled'] else 'paused'}.")
+            return EXIT_OK
+        if action == "remove":
+            schedule.remove(args.schedule_id)
+            print(f"Removed {args.schedule_id}. Its runs are still saved.")
+            return EXIT_OK
+    except (schedule.ScheduleError, ValueError) as exc:
+        _err(str(exc))
+        return EXIT_USAGE
+    return EXIT_USAGE
+
+
+def _print_background(status: dict[str, Any]) -> None:
+    if not status["supported"]:
+        print("Background runs aren't supported here; schedules run while Indexa is open.")
+    elif status["installed"]:
+        print(f"Background runs: on ({status['method']} checks every hour).")
+    else:
+        print("Background runs: off. Schedules run only while Indexa is open. Turn them on with `indexa visibility schedule background on`.")
+
+
+def _schedule_list() -> int:
+    from indexa.visibility import schedule
+
+    data = schedule.load()
+    if not data["schedules"]:
+        print("No schedules. Add one with `indexa visibility schedule add ... --every week`, or tick \"Repeat\" when starting a run in the app.")
+    for raw in data["schedules"]:
+        item = schedule.view(raw)
+        state = f"next {_when(item['next_run_at'])}" if item["enabled"] else "paused"
+        print(f"{item['id']}  {item['every_label']:<13} up to ${item['cap_usd']:.2f} a run   {state}")
+        print(f"    {item['label']}")
+        if item["last"]:
+            last = item["last"]
+            print(f"    last run: {last['run_id']} {last['status']}, ${float(last['spent_usd'] or 0):.2f}")
+        latest = item["events"][0] if item["events"] else None
+        if latest and latest["kind"] == "skipped":
+            print(f"    last check, {_when(latest['at'])}: skipped, {latest['reason']}")
+    limit = data.get("monthly_limit_usd")
+    print(f"This month, scheduled runs have spent ${schedule.month_spent():.2f}" + (f" of the ${limit:.2f} limit." if limit else " (no monthly limit)."))
+    _print_background(schedule.background_status())
+    return EXIT_OK
+
+
+def _schedule_add(args: argparse.Namespace) -> int:
+    from indexa.visibility import runner, schedule
+    from indexa.visibility.brand import BrandError
+    from indexa.visibility.packs import PackError
+
+    try:
+        profile = _profile(args)
+        _pack_from_args(args)  # checks --pack / --prompt
+        pack_ref = args.pack
+        if pack_ref and Path(pack_ref).is_file():
+            pack_ref = str(Path(pack_ref).resolve())  # the scheduled check may run from another folder
+        engines = [runner.parse_engine(e).id for e in args.engine] if args.engine else [e.id for e in runner.connected_engines()]
+        stored = {
+            "brand": profile.to_dict(),
+            "pack": None if args.prompt else pack_ref,
+            "prompts": args.prompt or None,
+            "variables": _variables(args.var),
+            "languages": args.language or None,
+            "engines": engines,
+            "samples": args.samples,
+            "country": args.country,
+            "city": args.city,
+        }
+        plan = schedule.build_plan(stored)
+    except (BrandError, PackError, ValueError) as exc:  # ScheduleError and VisibilityError are ValueErrors
+        _err(str(exc))
+        return EXIT_USAGE
+    problems = runner.check_engines(plan)
+    if problems:
+        for problem in problems:
+            _err(problem)
+        return EXIT_USAGE
+    estimate = asyncio.run(runner.estimate(plan))
+    limit = args.limit if args.limit is not None else round(estimate["total_usd"] * 2, 2) or 0.01
+    _print_estimate(estimate, limit)
+    if limit < estimate["total_usd"]:
+        _err(f"--limit ${limit:.2f} is below the estimate, so every run would be skipped; raise it")
+        return EXIT_USAGE
+    print(f"Repeats {schedule.EVERY[args.every]}; each run stops at ${limit:.2f} and is skipped if its estimate is over that.", file=sys.stderr)
+    if not args.yes:
+        if not sys.stdin.isatty():
+            _err("add --yes to save the schedule when not running in a terminal")
+            return EXIT_USAGE
+        if input("Save this schedule? [y/N] ").strip().lower() not in ("y", "yes"):
+            print("Not saved.", file=sys.stderr)
+            return EXIT_OK
+    try:
+        item = schedule.add(stored, args.every, limit)
+    except ValueError as exc:
+        _err(str(exc))
+        return EXIT_USAGE
+    print(f"Saved {item['id']}: {item['label']}, {schedule.EVERY[args.every]}.")
+    if schedule.background_status()["installed"]:
+        print("The first run happens at the next hourly check.")
+    else:
+        print("The first run happens when Indexa is next open, or now with `indexa visibility schedule run-due`.")
+        print("To run schedules while Indexa is closed: `indexa visibility schedule background on`.")
+    return EXIT_OK
+
+
+def _schedule_run_due(args: argparse.Namespace) -> int:
+    import os
+
+    if args.home:
+        os.environ["INDEXA_HOME"] = args.home  # the background check carries the home the person installed it from
+    from indexa.visibility import schedule
+
+    say = (lambda _line: None) if args.quiet else print
+    try:
+        results = asyncio.run(schedule.run_due(say=say))
+    except Exception as exc:  # nobody may be watching: keep a record
+        schedule.log(f"check failed: {type(exc).__name__}: {exc}")
+        if not args.quiet:
+            _err(f"the check failed: {exc}")
+        return EXIT_FAILED
+    if not results and not args.quiet:
+        print("Nothing is due.")
     return EXIT_OK

@@ -18,6 +18,8 @@ pages the user visits rather than against the user:
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Awaitable, Callable
+from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -118,6 +120,7 @@ def create_app(
     provider_transport=None,
     visibility_transport=None,
     pricing_transport=None,
+    run_schedules: bool = True,
 ) -> FastAPI:
     """Build the app. The ``*_transport`` arguments replace network layers in tests."""
     settings = settings or ServerSettings()
@@ -125,7 +128,21 @@ def create_app(
     audit_slots = asyncio.Semaphore(settings.max_concurrent_audits)
     openrouter_flows = PendingFlows()
 
-    app = FastAPI(title="Indexa", version=__version__, docs_url=None, redoc_url=None, openapi_url=None)
+    # Parts of the app add start-up work here (e.g. checking scheduled runs); each returns how to stop it.
+    startup: list[Callable[[], Awaitable[Callable[[], Awaitable[None]] | None]]] = []
+
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI):
+        stops = [await begin() for begin in startup]
+        try:
+            yield
+        finally:
+            for stop in stops:
+                if stop:
+                    await stop()
+
+    app = FastAPI(title="Indexa", version=__version__, docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
+    app.state.startup = startup
 
     @app.middleware("http")
     async def local_only(request: Request, call_next):
@@ -402,7 +419,9 @@ def create_app(
 
     # -- AI visibility ------------------------------------------------------------
 
-    app.state.visibility = visibility_api.register(app, transport=visibility_transport, pricing_transport=pricing_transport)
+    app.state.visibility = visibility_api.register(
+        app, transport=visibility_transport, pricing_transport=pricing_transport, run_schedules=run_schedules
+    )
 
     # -- the interface -----------------------------------------------------------
 

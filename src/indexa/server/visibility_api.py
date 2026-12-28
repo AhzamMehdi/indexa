@@ -8,19 +8,25 @@ choose built-in packs or type its own prompts; it can't name files.
 
 from __future__ import annotations
 
-from typing import Any
+import asyncio
+import logging
+from typing import Any, Literal
 
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import PlainTextResponse
 from pydantic import BaseModel, Field
 
 from indexa.ai import credentials
-from indexa.visibility import analysis, compare, costs, manual, report, runner, store
+from indexa.visibility import analysis, compare, costs, manual, report, runner, schedule, store
 from indexa.visibility.brand import BrandError, parse_profile
 from indexa.visibility.engines import ENGINES, Location, ollama_models
 from indexa.visibility.packs import PackError, builtin_packs, inline_pack
 
 ESTIMATE_SLACK = 1.25  # a run may cost this much more than the accepted estimate before it's re-confirmed
+SCHEDULE_CHECK_SECONDS = 600  # while the app is open, look for due schedules this often
+SCHEDULE_FIRST_CHECK_SECONDS = 20
+
+logger = logging.getLogger(__name__)
 
 
 class CompetitorBody(BaseModel):
@@ -68,6 +74,16 @@ class AnswerBody(BaseModel):
 class RunBody(PlanBody):
     accept_estimate_usd: float = Field(ge=0)
     budget_usd: float | None = Field(default=None, gt=0, le=10000)
+    # Also repeat this run on a schedule; the budget becomes the limit for every run.
+    repeat: Literal["week", "2weeks", "month"] | None = None
+
+
+class LimitBody(BaseModel):
+    monthly_limit_usd: float | None = Field(default=None, gt=0, le=100000)
+
+
+class BackgroundBody(BaseModel):
+    enabled: bool
 
 
 def _pack(body: PlanBody | PasteBody):
@@ -102,7 +118,12 @@ def _load(run_id: str) -> dict[str, Any]:
         raise HTTPException(404, detail="No such run.") from None
 
 
-def register(app: FastAPI, *, transport=None, pricing_transport=None) -> runner.RunManager:
+def _stored_plan(body: PlanBody) -> dict[str, Any]:
+    """What a schedule keeps: the plan as the app sent it (built-in pack IDs only, never file paths)."""
+    return body.model_dump(include={"brand", "pack", "prompts", "variables", "languages", "engines", "samples", "country", "city"})
+
+
+def register(app: FastAPI, *, transport=None, pricing_transport=None, run_schedules: bool = True) -> runner.RunManager:
     manager = runner.RunManager()
     store.mark_interrupted()
 
@@ -158,13 +179,29 @@ def register(app: FastAPI, *, transport=None, pricing_transport=None) -> runner.
             raise HTTPException(
                 409, detail=f"The estimate is now ${result['total_usd']:.2f}, more than the one you accepted. Review it and start again."
             )
+        if body.repeat and body.budget_usd is None:
+            raise HTTPException(400, detail="Set a spending limit per run to repeat it on a schedule.")
+        if body.repeat and (problem := schedule.monthly_problem(body.budget_usd)):
+            raise HTTPException(409, detail=f"Not started: {problem}. Raise the monthly limit for scheduled runs, or start it without repeating.")
+        if manager.active():
+            raise HTTPException(409, detail="A visibility run is already in progress; wait for it or stop it.")
         run = runner.new_run(plan, result, body.budget_usd)
+        repeating = None
+        if body.repeat:
+            try:
+                first = schedule.step(schedule._now(), body.repeat)
+                repeating = schedule.add(_stored_plan(body), body.repeat, body.budget_usd, first_run_at=first, first_run_id=run["id"])
+            except schedule.ScheduleError as exc:
+                raise HTTPException(400, detail=str(exc)) from exc
+            run["schedule_id"] = repeating["id"]
         built = {spec.id: runner.build_engine(spec, transport=transport) for spec in plan.engines}
         try:
             manager.start(plan, run, built)
         except runner.VisibilityError as exc:
+            if repeating:
+                schedule.remove(repeating["id"])
             raise HTTPException(409, detail=str(exc)) from exc
-        return {"id": run["id"]}
+        return {"id": run["id"], "schedule_id": repeating["id"] if repeating else None}
 
     @app.get("/api/visibility/runs")
     async def runs():
@@ -176,7 +213,8 @@ def register(app: FastAPI, *, transport=None, pricing_transport=None) -> runner.
         samples = store.load_samples(run_id)
         built = analysis.build_report(run, samples, parse_profile(run["brand"]))
         progress = {k: run.get(k) for k in ("planned", "done", "answered", "errors", "skipped", "spent_usd", "engine_errors")}
-        return {"running": manager.running(run_id), "status": run["status"], "progress": progress, "report": built}
+        running = manager.running(run_id) or store.running_elsewhere(run_id)
+        return {"running": running, "status": run["status"], "progress": progress, "report": built, "schedule_id": run.get("schedule_id")}
 
     @app.get("/api/visibility/runs/{run_id}/answers")
     async def answers(run_id: str):
@@ -266,11 +304,129 @@ def register(app: FastAPI, *, transport=None, pricing_transport=None) -> runner.
             headers={"Content-Disposition": f'attachment; filename="indexa-answers-{run_id}.md"'},
         )
 
+    # -- schedules ---------------------------------------------------------------------
+
+    def _schedule_problem(exc: Exception) -> HTTPException:
+        return HTTPException(404 if "no schedule" in str(exc) else 400, detail=str(exc))
+
+    @app.get("/api/visibility/schedules")
+    async def schedules():
+        data = schedule.load()
+        return {
+            "schedules": [schedule.view(item) for item in data["schedules"]],
+            "monthly_limit_usd": data.get("monthly_limit_usd"),
+            "month_spent_usd": schedule.month_spent(),
+            "background": schedule.background_status(),
+        }
+
+    @app.post("/api/visibility/schedules/{schedule_id}/pause")
+    async def pause_schedule(schedule_id: str):
+        try:
+            return schedule.view(schedule.pause(schedule_id))
+        except schedule.ScheduleError as exc:
+            raise _schedule_problem(exc) from None
+
+    @app.post("/api/visibility/schedules/{schedule_id}/resume")
+    async def resume_schedule(schedule_id: str):
+        try:
+            return schedule.view(schedule.resume(schedule_id))
+        except schedule.ScheduleError as exc:
+            raise _schedule_problem(exc) from None
+
+    @app.delete("/api/visibility/schedules/{schedule_id}")
+    async def delete_schedule(schedule_id: str):
+        try:
+            schedule.remove(schedule_id)
+        except schedule.ScheduleError as exc:
+            raise _schedule_problem(exc) from None
+        return {"removed": schedule_id}
+
+    @app.post("/api/visibility/schedules/{schedule_id}/run")
+    async def run_schedule_now(schedule_id: str):
+        """An extra run now, under the same limits; the schedule's next run doesn't change."""
+        try:
+            item = schedule.get(schedule_id)
+        except schedule.ScheduleError as exc:
+            raise _schedule_problem(exc) from None
+        if manager.active():
+            raise HTTPException(409, detail="A visibility run is already in progress; wait for it or stop it.")
+        plan, estimate, problem = await schedule.prepare(item, pricing_transport=pricing_transport)
+        if problem or plan is None or estimate is None:
+            raise HTTPException(409, detail=f"Not started: {problem}")
+        if manager.active():  # started while the estimate was being made; nothing below waits
+            raise HTTPException(409, detail="A visibility run is already in progress; wait for it or stop it.")
+        run = schedule.new_run(item, plan, estimate)
+        _claimed, problem = schedule.claim(schedule_id, run, on_schedule=False)
+        if problem:
+            raise HTTPException(409, detail=f"Not started: {problem}")
+        built = {spec.id: runner.build_engine(spec, transport=transport) for spec in plan.engines}
+        manager.start(plan, run, built)
+        return {"id": run["id"]}
+
+    @app.post("/api/visibility/schedules/limit")
+    async def schedule_limit(body: LimitBody):
+        try:
+            schedule.set_monthly_limit(body.monthly_limit_usd)
+        except schedule.ScheduleError as exc:
+            raise HTTPException(400, detail=str(exc)) from None
+        return {"monthly_limit_usd": schedule.load().get("monthly_limit_usd")}
+
+    @app.post("/api/visibility/schedules/background")
+    async def schedule_background(body: BackgroundBody):
+        try:
+            message = schedule.install_background() if body.enabled else schedule.uninstall_background()
+        except schedule.ScheduleError as exc:
+            raise HTTPException(400, detail=str(exc)) from None
+        return {"message": message, "background": schedule.background_status()}
+
+    async def check_schedules() -> str | None:
+        """Start the first due schedule, if nothing else is running. Returns the run's ID."""
+        if manager.active():
+            return None
+        for item in schedule.due():
+            plan, estimate, problem = await schedule.prepare(item, pricing_transport=pricing_transport)
+            if problem or plan is None or estimate is None:
+                schedule.skip(item["id"], problem or "couldn't prepare the run")
+                continue
+            if manager.active():  # someone started a run meanwhile; this one waits for the next check
+                return None
+            run = schedule.new_run(item, plan, estimate)
+            claimed, _problem = schedule.claim(item["id"], run)
+            if not claimed:
+                continue
+            built = {spec.id: runner.build_engine(spec, transport=transport) for spec in plan.engines}
+            return manager.start(plan, run, built)
+        return None
+
+    async def schedule_loop() -> None:
+        await asyncio.sleep(SCHEDULE_FIRST_CHECK_SECONDS)
+        while True:
+            try:
+                await check_schedules()
+            except Exception:  # a broken schedule must not stop the app checking the others
+                logger.exception("checking scheduled runs failed")
+            await asyncio.sleep(SCHEDULE_CHECK_SECONDS)
+
+    async def start_schedule_loop():
+        task = asyncio.create_task(schedule_loop())
+
+        async def stop() -> None:
+            task.cancel()
+
+        return stop
+
+    app.state.check_schedules = check_schedules
+    if run_schedules:
+        app.state.startup.append(start_schedule_loop)
+
     @app.post("/api/visibility/runs/{run_id}/cancel")
     async def cancel(run_id: str):
         _load(run_id)
-        if not manager.cancel(run_id):
-            raise HTTPException(409, detail="That run isn't in progress.")
-        return {"cancelling": True}
+        if manager.cancel(run_id):
+            return {"cancelling": True}
+        if store.running_elsewhere(run_id):  # e.g. a scheduled run started by the background check
+            store.request_stop(run_id)
+            return {"cancelling": True}
+        raise HTTPException(409, detail="That run isn't in progress.")
 
     return manager
