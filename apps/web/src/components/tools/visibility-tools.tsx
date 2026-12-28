@@ -91,6 +91,21 @@ type RunState = {
   report: Report;
 };
 type RunSummary = { id: string; created_at: string; status: string; brand: string | null; pack: string | null; engines: string[]; spent_usd: number | null };
+type Change = { change: number; low: number; high: number; verdict: "up" | "down" | "unclear" } | null;
+type ChangeEntry = { before: Rate; after: Rate; change: Change };
+type ChangeGroup = { mentioned: ChangeEntry; cited: ChangeEntry; in_sources: ChangeEntry; first_named: ChangeEntry; competitors: Record<string, ChangeEntry> };
+type Comparison = {
+  before: { id: string; created_at: string; pack: string; compared_answers: number };
+  after: { id: string; created_at: string; pack: string; compared_answers: number };
+  questions_compared: number;
+  only_before: number;
+  only_after: number;
+  overall: ChangeGroup;
+  by_engine: (ChangeGroup & { engine: string; label: string })[];
+  by_language: (ChangeGroup & { language: string; name: string })[];
+  note: string;
+};
+type TrendPoint = { id: string; created_at: string; status: string; pack: string; engines: string[]; answers: number; mentioned: Rate; cited: Rate };
 type AnswerRow = { id: number; engine: string; intent: string; language: string; prompt: string; sample: number; outcome: string; error?: string; text?: string; citations?: { url: string; domain: string }[] };
 
 const LANGUAGE_NAMES: Record<string, string> = { en: "English", hi: "Hindi", "hi-Latn": "Hinglish" };
@@ -683,6 +698,7 @@ function Table({ head, children }: { head: string[]; children: ReactNode }) {
 function VisibilityReport({ report, runId, onRepeat }: { report: Report; runId: string; onRepeat?: (report: Report) => void }) {
   const [answers, setAnswers] = useState<AnswerRow[] | null>(null);
   const competitorNames = Object.keys(report.overall.competitors);
+  const engineLabels = Object.fromEntries(report.by_engine.map((e) => [e.engine, e.label]));
 
   return (
     <div className="space-y-6">
@@ -713,6 +729,8 @@ function VisibilityReport({ report, runId, onRepeat }: { report: Report; runId: 
         </div>
         <p className="mt-4 rounded-md bg-neutral-50 p-3 text-xs text-neutral-600 dark:bg-neutral-950 dark:text-neutral-400">{report.disclaimer}</p>
       </Panel>
+
+      <ChangeOverTime report={report} />
 
       <Panel title="By engine">
         <Table head={["Engine", "Mentioned", "Site cited", "Avg. position", "Spent"]}>
@@ -788,7 +806,7 @@ function VisibilityReport({ report, runId, onRepeat }: { report: Report; runId: 
                 {row.prompt}
                 {row.branded && <span className="block text-xs text-neutral-500">names the brand</span>}
               </td>
-              <td className="py-2 pr-4 text-neutral-500">{row.engine}</td>
+              <td className="py-2 pr-4 text-neutral-500">{engineLabels[row.engine] ?? row.engine}</td>
               <td className="py-2 pr-4">
                 <RateCell rate={row.mentioned} />
               </td>
@@ -889,5 +907,158 @@ function VisibilityReport({ report, runId, onRepeat }: { report: Report; runId: 
         {report.cost.estimated_usd !== null && ` (estimated ${usd(report.cost.estimated_usd)})`}. {report.cost.note}
       </p>
     </div>
+  );
+}
+
+
+// -- change over time ---------------------------------------------------------------
+
+const METRIC_NAMES: [keyof Omit<ChangeGroup, "competitors">, string][] = [
+  ["mentioned", "Mention the brand"],
+  ["cited", "Cite the brand's site"],
+  ["in_sources", "Looked at the brand's site"],
+  ["first_named", "Name it before competitors"],
+];
+
+function ChangeCell({ change }: { change: Change }) {
+  if (!change) return <span className="text-neutral-400">–</span>;
+  const points = (value: number) => `${value >= 0 ? "+" : "−"}${Math.abs(Math.round(value * 100))}`;
+  return (
+    <span className="flex flex-wrap items-baseline gap-2">
+      <span className="font-medium">{points(change.change)} pts</span>
+      <span className="text-xs text-neutral-500">
+        range {points(change.low)} to {points(change.high)}
+      </span>
+      <Badge tone={change.verdict === "up" ? "good" : change.verdict === "down" ? "warning" : "neutral"}>
+        {change.verdict === "unclear" ? "no clear change" : change.verdict}
+      </Badge>
+    </span>
+  );
+}
+
+function ChangeOverTime({ report }: { report: Report }) {
+  const [points, setPoints] = useState<TrendPoint[] | null>(null);
+  const [other, setOther] = useState("");
+  const [comparison, setComparison] = useState<Comparison | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const current = report.run.id;
+
+  useEffect(() => {
+    api<{ runs: TrendPoint[] }>(`/visibility/trend?brand=${encodeURIComponent(report.brand.brand_name)}`)
+      .then((data) => {
+        setPoints(data.runs);
+        // Start by comparing with the run before this one, if there is one.
+        const index = data.runs.findIndex((p) => p.id === current);
+        const previous = index > 0 ? data.runs[index - 1] : data.runs.find((p) => p.id !== current);
+        if (previous) setOther(previous.id);
+      })
+      .catch(() => setPoints([]));
+  }, [report.brand.brand_name, current]);
+
+  useEffect(() => {
+    if (!other) return;
+    let alive = true;
+    api<Comparison>(`/visibility/compare?before=${encodeURIComponent(other)}&after=${encodeURIComponent(current)}`)
+      .then((data) => {
+        if (!alive) return;
+        setComparison(data);
+        setError(null);
+      })
+      .catch((e: Error) => alive && setError(e.message));
+    return () => {
+      alive = false;
+    };
+  }, [other, current]);
+
+  if (!points || points.length < 2) return null;
+  const others = points.filter((p) => p.id !== current);
+
+  return (
+    <Panel title="Change over time">
+      <Table head={["Run", "Questions", "Mentioned", "Site cited"]}>
+        {points.map((p) => (
+          <tr key={p.id} className={p.id === current ? "font-medium" : ""}>
+            <td className="py-2 pr-4">
+              {new Date(p.created_at).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}
+              {p.id === current && <span className="ml-2 text-xs text-neutral-500">this run</span>}
+            </td>
+            <td className="py-2 pr-4 text-neutral-500">
+              {p.pack} · {p.engines.join(", ")}
+            </td>
+            <td className="py-2 pr-4">
+              <RateCell rate={p.mentioned} />
+            </td>
+            <td className="py-2 pr-4">
+              <RateCell rate={p.cited} />
+            </td>
+          </tr>
+        ))}
+      </Table>
+
+      <div className="mt-6 space-y-3">
+        <Field label="Compare this run with" hint="Only questions both runs asked of the same engine are compared.">
+          <select className={`${inputClass} w-auto`} value={other} onChange={(e) => setOther(e.target.value)}>
+            {others.map((p) => (
+              <option key={p.id} value={p.id}>
+                {new Date(p.created_at).toLocaleString()} · {p.pack}
+              </option>
+            ))}
+          </select>
+        </Field>
+        {error && <ErrorNote message={error} />}
+        {comparison &&
+          (comparison.questions_compared === 0 ? (
+            <p className="text-sm text-neutral-600 dark:text-neutral-400">
+              These runs didn&apos;t ask any of the same questions of the same engines, so they can&apos;t be compared. Use the same
+              pack, values and engines (&quot;Run again&quot; does that).
+            </p>
+          ) : (
+            <>
+              <p className="text-sm text-neutral-500">
+                {comparison.questions_compared} question-and-engine pairs compared ({comparison.before.compared_answers} answers before,{" "}
+                {comparison.after.compared_answers} after)
+                {comparison.before.id === current ? ", with this run as the earlier one" : ""}.
+                {comparison.only_before + comparison.only_after > 0 &&
+                  ` ${comparison.only_before + comparison.only_after} weren't in both runs and are left out.`}
+              </p>
+              <Table head={["", "Before", "After", "Change"]}>
+                {METRIC_NAMES.map(([key, name]) => (
+                  <tr key={key}>
+                    <td className="py-2 pr-4">{name}</td>
+                    <td className="py-2 pr-4">
+                      <RateCell rate={comparison.overall[key].before} />
+                    </td>
+                    <td className="py-2 pr-4">
+                      <RateCell rate={comparison.overall[key].after} />
+                    </td>
+                    <td className="py-2 pr-4">
+                      <ChangeCell change={comparison.overall[key].change} />
+                    </td>
+                  </tr>
+                ))}
+                {comparison.by_engine.length > 1 &&
+                  comparison.by_engine.map((e) => (
+                    <tr key={e.engine}>
+                      <td className="py-2 pr-4 text-neutral-500">Mentioned by {e.label}</td>
+                      <td className="py-2 pr-4">
+                        <RateCell rate={e.mentioned.before} />
+                      </td>
+                      <td className="py-2 pr-4">
+                        <RateCell rate={e.mentioned.after} />
+                      </td>
+                      <td className="py-2 pr-4">
+                        <ChangeCell change={e.mentioned.change} />
+                      </td>
+                    </tr>
+                  ))}
+              </Table>
+              <p className="text-xs text-neutral-500">
+                A change is marked up or down only when its 95% range doesn&apos;t include zero. With a few answers per question,
+                most real changes show as &quot;no clear change&quot; until you collect more answers.
+              </p>
+            </>
+          ))}
+      </div>
+    </Panel>
   );
 }

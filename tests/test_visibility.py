@@ -858,3 +858,112 @@ def test_mcp_reads_saved_runs():
     assert not error and text.startswith("# AI visibility: Acme")
     error, text = mcp_call("visibility_report", run_id="20990101-000000-000000")
     assert error and "No saved run" in text
+
+
+# -- report safety ------------------------------------------------------------------
+
+
+def test_markdown_report_neutralises_markup_in_answers():
+    run = {
+        "id": "20261220-100000-abcdef",
+        "created_at": "now",
+        "status": "complete",
+        "samples_per_prompt": 1,
+        "engines": [{"id": "openrouter:perplexity/sonar", "label": "Sonar", "web_search": True}],
+        "pack": {"name": "Test", "version": "1"},
+    }
+    hostile = "Acme is great ![x](https://tracker.example/p.png) <img src=https://tracker.example/q> [click](https://evil.example)."
+    built = analysis.build_report(run, [sample(hostile), sample("", outcome="error", error="bad <script>alert(1)</script> | x")], profile())
+    markdown = report.to_markdown(built)
+    assert "![x](" not in markdown and "<img" not in markdown and "[click](" not in markdown and "<script>" not in markdown
+    assert "!\\[x\\](https://tracker.example/p.png)" in markdown and "\\[click\\](https://evil.example)" in markdown
+    assert "&lt;img" in markdown
+    assert "\\| x" in markdown
+
+
+# -- comparing runs -----------------------------------------------------------------
+
+
+def test_difference_interval():
+    up = __import__("indexa.visibility.compare", fromlist=["difference"]).difference
+    clear = up(2, 10, 9, 10)
+    assert clear["verdict"] == "up" and clear["low"] > 0 and clear["change"] == pytest.approx(0.7)
+    small = up(5, 10, 6, 10)
+    assert small["verdict"] == "unclear" and small["low"] < 0.1 < small["high"]
+    assert up(8, 10, 1, 10)["verdict"] == "down"
+    assert up(0, 0, 1, 2) is None
+
+
+def saved_run(prompts, script, samples=2, brand=None, created_at=None):
+    p = runner.make_plan(brand or profile(), inline_pack(list(prompts)), [SONAR], samples=samples)
+    run = execute(p, {SONAR.id: FakeEngine(script)}, concurrency=1)
+    if created_at:
+        run["created_at"] = created_at
+        store.save_run(run)
+    return run
+
+
+def test_compare_uses_only_shared_questions():
+    from indexa.visibility import compare
+
+    before = saved_run(
+        ["Best CRM?", "Cheapest CRM?", "What is {brand}?"],
+        lambda prompt, n: answer("Globex only.") if prompt == "Best CRM?" else answer(),
+        samples=5,
+        created_at="2026-12-01T00:00:00+00:00",
+    )
+    after = saved_run(["Best CRM?", "CRM for agencies?", "What is {brand}?"], lambda prompt, n: answer(), samples=5, created_at="2026-12-20T00:00:00+00:00")
+    result = compare.compare_saved(after["id"], before["id"])  # order is fixed by date
+    assert result["before"]["id"] == before["id"]
+    assert result["questions_compared"] == 1 and result["only_before"] == 1 and result["only_after"] == 1
+    mentioned = result["overall"]["mentioned"]
+    assert (mentioned["before"]["k"], mentioned["after"]["k"], mentioned["after"]["n"]) == (0, 5, 5)
+    assert mentioned["change"]["verdict"] == "up"
+    assert result["overall"]["competitors"]["Globex"]["before"]["k"] == 5
+    assert result["by_engine"][0]["label"] == "Perplexity Sonar (via OpenRouter)"
+    text = report.compare_text(result)
+    assert "+100 pts" in text and "up" in text
+    markdown = report.compare_to_markdown(result)
+    assert "# AI visibility change: Acme" in markdown and "| Best CRM? (en) |" in markdown
+
+
+def test_compare_with_nothing_shared():
+    from indexa.visibility import compare
+
+    a = saved_run(["Best CRM?"], lambda p, n: answer(), samples=1)
+    b = saved_run(["Other CRM question?"], lambda p, n: answer(), samples=1)
+    result = compare.compare_saved(a["id"], b["id"])
+    assert result["questions_compared"] == 0 and result["overall"]["mentioned"]["change"] is None
+    assert "nothing to compare" in report.compare_to_markdown(result)
+
+
+def test_trend_lists_a_brands_runs_in_order():
+    from indexa.visibility import compare
+
+    saved_run(["Best CRM?"], lambda p, n: answer(), samples=2, created_at="2026-12-20T00:00:00+00:00")
+    saved_run(["Best CRM?"], lambda p, n: answer("Globex."), samples=2, created_at="2026-12-01T00:00:00+00:00")
+    saved_run(["Best CRM?"], lambda p, n: answer(), samples=1, brand=parse_profile({"brand_name": "Other"}))
+    result = compare.trend("acme")
+    assert [p["created_at"][:10] for p in result["runs"]] == ["2026-12-01", "2026-12-20"]
+    assert [p["mentioned"]["k"] for p in result["runs"]] == [0, 2]
+    assert "2 runs, oldest first" in report.trend_text(result)
+
+
+def test_compare_and_trend_everywhere(capsys):
+    before = saved_run(["Best CRM?"], lambda p, n: answer("Globex."), samples=3, created_at="2026-12-01T00:00:00+00:00")
+    after = saved_run(["Best CRM?"], lambda p, n: answer(), samples=3, created_at="2026-12-20T00:00:00+00:00")
+    assert main(["visibility", "compare", before["id"], after["id"]]) == 0
+    assert "Mentioned:" in capsys.readouterr().out
+    assert main(["visibility", "compare", before["id"], after["id"], "--format", "json"]) == 0
+    assert json.loads(capsys.readouterr().out)["questions_compared"] == 1
+    assert main(["visibility", "compare", before["id"], "20990101-000000-000000"]) == 2
+    assert main(["visibility", "trend", "Acme"]) == 0 and after["id"] in capsys.readouterr().out
+
+    with app_client() as client:
+        result = client.get("/api/visibility/compare", params={"before": before["id"], "after": after["id"]}).json()
+        assert result["overall"]["mentioned"]["after"]["k"] == 3
+        assert client.get("/api/visibility/compare", params={"before": "x", "after": after["id"]}).status_code == 404
+        assert len(client.get("/api/visibility/trend", params={"brand": "Acme"}).json()["runs"]) == 2
+
+    error, text = mcp_call("compare_visibility_runs", before=before["id"], after=after["id"])
+    assert not error and text.startswith("# AI visibility change: Acme")

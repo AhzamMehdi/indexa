@@ -92,6 +92,8 @@ indexa visibility run --brand brand.yaml --pack india-local-services \
     --var category="dental clinic" --var city=Pune --var city@hi=पुणे --country IN
 indexa visibility runs                        # saved runs
 indexa visibility report <run-id> -o report.md
+indexa visibility compare <earlier-id> <later-id>   # what changed, with 95% intervals
+indexa visibility trend Acme                  # every run for a brand, oldest first
 ```
 
 Or open **AI visibility** in the app. It asks the engines you've connected: Claude (web search), ChatGPT through the OpenAI API (web search), Gemini (Google Search grounding), and any OpenRouter model, including Perplexity Sonar. One OpenRouter sign-in reaches all four. A local Ollama model works for free, but without web search.
@@ -100,6 +102,7 @@ Or open **AI visibility** in the app. It asks the engines you've connected: Clau
 - **Rates come with 95% intervals** (Wilson score), because AI answers vary. Prompts that name your brand are reported separately, since a mention there says nothing about visibility.
 - **Paired languages.** India packs ask the same questions in English, Hindi and Hinglish under shared intent IDs, so languages compare like for like. Their translations are drafts until a fluent speaker reviews them.
 - **Cost control.** You see an estimate before anything is sent; by default a run stops once it spends twice that. Rates and their sources are in [`pricing.json`](src/indexa/visibility/pricing.json), and estimates use your own past usage once there's enough of it.
+- **Change over time.** Run the same pack again later ("Run again" in the app) and compare: Indexa compares only the questions both runs asked of the same engine, and calls a change up or down only when its 95% interval excludes zero. Each report in the app shows every run for the brand and compares this run with any other.
 - **API, not the apps.** Results describe what provider APIs answered in this sample. ChatGPT, Claude.ai, Gemini and Perplexity's own apps may answer differently.
 
 A brand profile is YAML or JSON with `brand_name`, `website`, `aliases`, `competitors` (`name`, `website`, `aliases`), and optionally `products`, `services`, `markets` and `official_descriptions`.
@@ -118,7 +121,7 @@ indexa unlink cursor
 
 Or use **Settings → Use Indexa in your AI coding app**. Then start a new session in the app and ask, for example, "Use Indexa to audit example.com and fix what it finds in this project."
 
-Linking adds Indexa as an [MCP](https://modelcontextprotocol.io) server in the app's user settings: through `claude mcp add --scope user` for Claude Code, and by adding Indexa's own entry to `~/.codex/config.toml`, `~/.cursor/mcp.json` or `~/.gemini/settings.json`, leaving the rest of the file as it was. The server (`indexa mcp`) offers read-only tools: `audit_website`, `check_page`, `check_robots_txt`, `test_robots_txt`, `check_sitemaps`, `check_llms_txt`, `check_structured_data`, `core_web_vitals`, `explain_rule`, and `list_visibility_runs` and `visibility_report` for reading saved AI visibility runs. Starting a run stays with you in the app or the CLI, because it spends your AI credit. Any other MCP app can run the same command: `indexa link <app> --print` shows it.
+Linking adds Indexa as an [MCP](https://modelcontextprotocol.io) server in the app's user settings: through `claude mcp add --scope user` for Claude Code, and by adding Indexa's own entry to `~/.codex/config.toml`, `~/.cursor/mcp.json` or `~/.gemini/settings.json`, leaving the rest of the file as it was. The server (`indexa mcp`) offers read-only tools: `audit_website`, `check_page`, `check_robots_txt`, `test_robots_txt`, `check_sitemaps`, `check_llms_txt`, `check_structured_data`, `core_web_vitals`, `explain_rule`, and `list_visibility_runs`, `visibility_report` and `compare_visibility_runs` for reading saved AI visibility runs. Starting a run stays with you in the app or the CLI, because it spends your AI credit. Any other MCP app can run the same command: `indexa link <app> --print` shows it.
 
 Indexa never uses those apps' sign-ins for its own features. Their providers' terms reserve subscription sign-ins for their own apps, so the AI work happens in the app.
 

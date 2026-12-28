@@ -232,6 +232,21 @@ def create_server(*, allow_private: bool = False, transport=None, pagespeed_tran
         built = analysis.build_report(run, store.load_samples(run_id), parse_profile(run["brand"]))
         return report.to_markdown(built)
 
+    @server.tool(annotations=READ_ONLY_LOCAL, structured_output=False)
+    async def compare_visibility_runs(
+        before: Annotated[str, Field(description="The earlier run's ID")],
+        after: Annotated[str, Field(description="The later run's ID")],
+    ) -> str:
+        """How AI visibility changed between two saved runs, as Markdown: before, after and the change with a 95%
+        interval, overall, by engine, language and question. Only questions asked of the same engine in both runs
+        are compared; a change is called up or down only when its interval excludes zero."""
+        from indexa.visibility import compare, report, store
+
+        try:
+            return report.compare_to_markdown(compare.compare_saved(before, after))
+        except store.RunNotFound as exc:
+            raise ToolError(f"No saved run {exc.args[0]!r}. list_visibility_runs shows the IDs.") from None
+
     return server
 
 

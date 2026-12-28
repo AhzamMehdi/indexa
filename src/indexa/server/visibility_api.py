@@ -15,7 +15,7 @@ from fastapi.responses import PlainTextResponse
 from pydantic import BaseModel, Field
 
 from indexa.ai import credentials
-from indexa.visibility import analysis, costs, report, runner, store
+from indexa.visibility import analysis, compare, costs, report, runner, store
 from indexa.visibility.brand import BrandError, parse_profile
 from indexa.visibility.engines import ENGINES, Location, ollama_models
 from indexa.visibility.packs import PackError, builtin_packs, inline_pack
@@ -172,6 +172,19 @@ def register(app: FastAPI, *, transport=None, pricing_transport=None) -> runner.
             media_type="text/markdown; charset=utf-8",
             headers={"Content-Disposition": f'attachment; filename="indexa-visibility-{run_id}.md"'},
         )
+
+    @app.get("/api/visibility/compare")
+    async def compare_runs(before: str, after: str):
+        try:
+            return compare.compare_saved(before, after)
+        except store.RunNotFound:
+            raise HTTPException(404, detail="No such run.") from None
+
+    @app.get("/api/visibility/trend")
+    async def brand_trend(brand: str):
+        if not brand.strip() or len(brand) > 200:
+            raise HTTPException(400, detail="Give a brand name.")
+        return compare.trend(brand)
 
     @app.post("/api/visibility/runs/{run_id}/cancel")
     async def cancel(run_id: str):

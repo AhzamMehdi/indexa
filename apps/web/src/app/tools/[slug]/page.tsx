@@ -50,7 +50,7 @@ export default async function ToolPage({ params }: PageProps<"/tools/[slug]">) {
 
       {related.length > 0 && (
         <aside className="space-y-2 border-t border-neutral-200 pt-6 dark:border-neutral-800">
-          <h2 className="font-semibold">More {categoryName(tool.category).toLowerCase()} tools</h2>
+          <h2 className="font-semibold">More tools in {categoryName(tool.category)}</h2>
           <ul className="flex flex-wrap gap-3 text-sm">
             {related.map((t) => (
               <li key={t.slug}>

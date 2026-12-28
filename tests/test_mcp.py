@@ -35,7 +35,7 @@ def test_tools_are_listed_read_only():
     assert names == {
         "audit_website", "check_page", "check_robots_txt", "test_robots_txt", "check_sitemaps",
         "check_llms_txt", "check_structured_data", "core_web_vitals", "explain_rule",
-        "list_visibility_runs", "visibility_report",
+        "list_visibility_runs", "visibility_report", "compare_visibility_runs",
     }
     assert all(tool.annotations.read_only_hint for tool in tools)
 

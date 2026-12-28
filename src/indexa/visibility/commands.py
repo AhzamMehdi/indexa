@@ -62,6 +62,17 @@ def add_parser(sub: argparse._SubParsersAction) -> None:
 
     actions.add_parser("runs", help="list saved runs")
 
+    compare = actions.add_parser("compare", help="what changed between two saved runs, on the questions both asked")
+    compare.add_argument("before", help="the earlier run's ID")
+    compare.add_argument("after", help="the later run's ID")
+    compare.add_argument("--brand", metavar="FILE", help="match with this brand profile (default: the later run's)")
+    compare.add_argument("--format", choices=FORMATS, default="text")
+    compare.add_argument("-o", "--output")
+
+    trend = actions.add_parser("trend", help="every saved run for a brand, with its headline rates")
+    trend.add_argument("brand_name")
+    trend.add_argument("--format", choices=("text", "json"), default="text")
+
     report = actions.add_parser("report", help="show a saved run's report")
     report.add_argument("run_id")
     report.add_argument("--brand", metavar="FILE", help="re-analyse with this brand profile (e.g. after adding an alias)")
@@ -83,9 +94,9 @@ def _write(text: str, output: str | None) -> None:
 
 def main(args: argparse.Namespace) -> int:
     action = getattr(args, "visibility_command", None)
-    handlers = {"packs": _packs, "engines": _engines, "run": _run, "runs": _runs, "report": _report}
+    handlers = {"packs": _packs, "engines": _engines, "run": _run, "runs": _runs, "report": _report, "compare": _compare, "trend": _trend}
     if action not in handlers:
-        print("usage: indexa visibility {packs,engines,run,runs,report} ...  (indexa visibility run --help)", file=sys.stderr)
+        print("usage: indexa visibility {packs,engines,run,runs,report,compare,trend} ...  (indexa visibility run --help)", file=sys.stderr)
         return EXIT_USAGE
     return handlers[action](args)
 
@@ -333,4 +344,34 @@ def _report(args: argparse.Namespace) -> int:
         _write(report.summary_text(result), args.output)
     else:
         _write(report.to_markdown(result), args.output)
+    return EXIT_OK
+
+
+def _compare(args: argparse.Namespace) -> int:
+    from indexa.visibility import compare, report, store
+    from indexa.visibility.brand import BrandError, load_profile
+
+    try:
+        profile = load_profile(args.brand) if args.brand else None
+        result = compare.compare_saved(args.before, args.after, profile)
+    except store.RunNotFound as exc:
+        _err(f"no saved run {exc.args[0]!r} (see `indexa visibility runs`)")
+        return EXIT_USAGE
+    except BrandError as exc:
+        _err(str(exc))
+        return EXIT_USAGE
+    if args.format == "json":
+        _write(json.dumps(result, ensure_ascii=False, indent=2), args.output)
+    elif args.format == "markdown":
+        _write(report.compare_to_markdown(result), args.output)
+    else:
+        _write(report.compare_text(result), args.output)
+    return EXIT_OK
+
+
+def _trend(args: argparse.Namespace) -> int:
+    from indexa.visibility import compare, report
+
+    result = compare.trend(args.brand_name)
+    _write(json.dumps(result, ensure_ascii=False, indent=2) if args.format == "json" else report.trend_text(result), None)
     return EXIT_OK
