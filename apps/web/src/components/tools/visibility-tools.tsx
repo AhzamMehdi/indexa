@@ -68,13 +68,16 @@ type Report = {
     samples_per_prompt: number;
     variables: Record<string, string> | null;
     engines: string[];
+    mode?: "api" | "manual";
+    apps?: string[];
+    planned?: number | null;
   };
   brand: { brand_name: string; website: string; aliases: string[]; competitors: { name: string; website: string }[] };
   pack: { id: string; name: string; version: string };
   totals: { samples: number; answered: number; unbranded_answers: number; branded_answers: number };
   overall: Group;
   branded: Group | null;
-  by_engine: (Group & { engine: string; label: string; web_search: boolean; outcomes: Record<string, number>; cost_usd: number })[];
+  by_engine: (Group & { engine: string; label: string; web_search: boolean | null; outcomes: Record<string, number>; cost_usd: number })[];
   by_language: (Group & { language: string; name: string })[];
   by_prompt: { intent: string; language: string; engine: string; prompt: string; branded: boolean; mentioned: Rate; cited: Rate }[];
   top_cited_domains: { domain: string; answers: number; share: number; tracked: string | null }[];
@@ -90,7 +93,34 @@ type RunState = {
   progress: { planned: number; done: number; answered: number; errors: number; skipped: number; spent_usd: number; engine_errors: Record<string, string> };
   report: Report;
 };
-type RunSummary = { id: string; created_at: string; status: string; brand: string | null; pack: string | null; engines: string[]; spent_usd: number | null };
+type RunSummary = {
+  id: string;
+  created_at: string;
+  status: string;
+  brand: string | null;
+  pack: string | null;
+  engines: string[];
+  spent_usd: number | null;
+  mode?: string;
+  done?: number | null;
+  planned?: number | null;
+};
+type AppInfo = { id: string; label: string; url: string | null };
+type Slot = {
+  key: string;
+  intent: string;
+  language: string;
+  prompt: string;
+  branded: boolean;
+  engine: string;
+  label: string;
+  url: string | null;
+  sample: number;
+  answer: string | null;
+  sources: string;
+  links: number;
+};
+type SlotsView = { id: string; status: string; planned: number; answered: number; slots: Slot[] };
 type Change = { change: number; low: number; high: number; verdict: "up" | "down" | "unclear" } | null;
 type ChangeEntry = { before: Rate; after: Rate; change: Change };
 type ChangeGroup = { mentioned: ChangeEntry; cited: ChangeEntry; in_sources: ChangeEntry; first_named: ChangeEntry; competitors: Record<string, ChangeEntry> };
@@ -157,6 +187,12 @@ export function AiVisibilityTracker() {
   const [chosen, setChosen] = useState<Record<string, string | null>>({});
   const [samples, setSamples] = useState(3);
   const [country, setCountry] = useState("");
+  // "api": Indexa asks the providers' APIs. "paste": the person asks the apps and pastes the answers.
+  const [how, setHow] = useState<"api" | "paste">("api");
+  const [apps, setApps] = useState<AppInfo[]>([]);
+  const [tips, setTips] = useState<string[]>([]);
+  const [chosenApps, setChosenApps] = useState<string[]>(["chatgpt"]);
+  const [pasteSamples, setPasteSamples] = useState(1);
 
   const [estimate, setEstimate] = useState<Estimate | null>(null);
   const [budget, setBudget] = useState("");
@@ -174,10 +210,12 @@ export function AiVisibilityTracker() {
   }, []);
 
   useEffect(() => {
-    Promise.all([api<Pack[]>("/visibility/packs"), api<EngineInfo[]>("/visibility/engines")])
-      .then(([p, e]) => {
+    Promise.all([api<Pack[]>("/visibility/packs"), api<EngineInfo[]>("/visibility/engines"), api<{ apps: AppInfo[]; tips: string[] }>("/visibility/apps")])
+      .then(([p, e, a]) => {
         setPacks(p);
         setEngines(e);
+        setApps(a.apps);
+        setTips(a.tips);
         // Start with every connected engine that searches the web, on its default model.
         const initial: Record<string, string | null> = {};
         for (const row of engineRows(e)) {
@@ -197,7 +235,7 @@ export function AiVisibilityTracker() {
     .filter(([, model]) => model)
     .map(([key, model]) => (key.startsWith("openrouter:") ? key : `${key}:${model}`));
 
-  const body = () => ({
+  const brandAndPrompts = () => ({
     brand: {
       brand_name: brandName.trim(),
       website: website.trim(),
@@ -210,10 +248,12 @@ export function AiVisibilityTracker() {
     },
     ...(mode === "pack" ? { pack: packId, languages: languages.length ? languages : null } : { prompts: customPrompts.split("\n").map((l) => l.trim()).filter(Boolean) }),
     variables,
-    engines: specs,
-    samples,
-    country: country.trim() || null,
   });
+  const body = () => ({ ...brandAndPrompts(), engines: specs, samples, country: country.trim() || null });
+  const questionCount =
+    mode === "pack"
+      ? (pack?.prompts.filter((p) => !languages.length || languages.includes(p.language)).length ?? 0)
+      : customPrompts.split("\n").filter((l) => l.trim()).length;
 
   // Any change to what would be asked makes the shown estimate stale.
   const changed = <T,>(set: (value: T) => void) => (value: T) => {
@@ -258,6 +298,27 @@ export function AiVisibilityTracker() {
     }
   };
 
+  const showRun = (id: string) => {
+    setRunId(id);
+    setTimeout(() => document.getElementById("run-view")?.scrollIntoView({ behavior: "smooth", block: "start" }), 50);
+  };
+
+  const startPaste = async () => {
+    setFormError(null);
+    if (!brandName.trim()) return setFormError("Enter the brand name to look for in answers.");
+    if (!chosenApps.length) return setFormError("Choose at least one app to ask.");
+    setBusy(true);
+    try {
+      const started = await api<{ id: string }>("/visibility/paste", { ...brandAndPrompts(), apps: chosenApps, samples: pasteSamples });
+      showRun(started.id);
+      loadRuns();
+    } catch (error) {
+      setFormError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const repeat = (report: Report) => {
     setBrandName(report.brand.brand_name);
     setWebsite(report.brand.website);
@@ -268,6 +329,15 @@ export function AiVisibilityTracker() {
       setPackId(report.pack.id);
     }
     setVariables(report.run.variables ?? {});
+    if (report.run.mode === "manual") {
+      setHow("paste");
+      setChosenApps(report.run.apps ?? []);
+      setPasteSamples(report.run.samples_per_prompt);
+      setEstimate(null);
+      window.scrollTo({ top: 0, behavior: "smooth" });
+      return;
+    }
+    setHow("api");
     setSamples(report.run.samples_per_prompt);
     const next: Record<string, string | null> = {};
     for (const spec of report.run.engines) {
@@ -286,15 +356,16 @@ export function AiVisibilityTracker() {
 
   return (
     <div className="space-y-6">
-      {noneConnected && (
+      {noneConnected && how === "api" && (
         <Panel>
           <p className="text-sm">
-            This tool asks AI engines questions with your own AI connection. Connect Anthropic, OpenAI, Gemini or
-            OpenRouter (one OpenRouter sign-in reaches ChatGPT, Claude, Gemini and Perplexity) in{" "}
+            To ask AI engines automatically, connect Anthropic, OpenAI, Gemini or OpenRouter (one OpenRouter sign-in
+            reaches ChatGPT, Claude, Gemini and Perplexity) in{" "}
             <Link href="/settings" className="underline">
               Settings
-            </Link>{" "}
-            first. A local Ollama model works too, for free, but without web search.
+            </Link>
+            . A local Ollama model works too, for free, but without web search. Or measure the apps themselves for
+            free: choose &quot;The apps&quot; in step 3 and paste their answers.
           </p>
         </Panel>
       )}
@@ -405,56 +476,104 @@ export function AiVisibilityTracker() {
         )}
       </Panel>
 
-      <Panel title="3. Which AI engines">
-        <ul className="space-y-3">
-          {rows.map((row) => {
-            const on = Boolean(chosen[row.key]);
-            return (
-              <li key={row.key} className="flex flex-wrap items-center gap-3 text-sm">
-                <label className="flex min-w-64 items-center gap-2">
-                  <input
-                    type="checkbox"
-                    disabled={!row.connected || row.models.length === 0}
-                    checked={on}
-                    onChange={(e) => changed(setChosen)({ ...chosen, [row.key]: e.target.checked ? row.models[0] : null })}
-                  />
-                  <span className={row.connected ? "" : "text-neutral-400"}>{row.title}</span>
-                </label>
-                {row.models.length > 1 && (
-                  <select
-                    className={`${inputClass} w-auto`}
-                    disabled={!on}
-                    value={chosen[row.key] ?? row.models[0]}
-                    onChange={(e) => changed(setChosen)({ ...chosen, [row.key]: e.target.value })}
-                  >
-                    {row.models.map((m) => (
-                      <option key={m}>{m}</option>
-                    ))}
-                  </select>
-                )}
-                {!row.connected && (
-                  <Link href="/settings" className="text-xs text-neutral-500 underline">
-                    {row.provider === "ollama" ? "Not running" : "Connect"}
-                  </Link>
-                )}
-                {row.note && row.connected && <span className="text-xs text-neutral-500">{row.note}</span>}
-              </li>
-            );
-          })}
-        </ul>
-        <div className="mt-4 grid gap-4 sm:grid-cols-3">
-          <Field label="Answers per question" hint="AI answers vary; more samples give tighter ranges.">
-            <input type="number" min={1} max={10} className={inputClass} value={samples} onChange={(e) => changed(setSamples)(Math.max(1, Math.min(10, Number(e.target.value) || 1)))} />
-          </Field>
-          <Field label="Search from country (optional)" hint="Two letters, e.g. IN. Claude and ChatGPT localise search with it.">
-            <input className={inputClass} maxLength={2} value={country} onChange={(e) => changed(setCountry)(e.target.value.toUpperCase())} placeholder="IN" />
-          </Field>
+      <Panel title="3. Who to ask">
+        <div className="mb-2 flex gap-2 text-sm">
+          <button type="button" className={how === "api" ? buttonClass : secondaryButtonClass} onClick={() => changed(setHow)("api")}>
+            AI providers (automatic)
+          </button>
+          <button type="button" className={how === "paste" ? buttonClass : secondaryButtonClass} onClick={() => changed(setHow)("paste")}>
+            The apps (paste answers)
+          </button>
         </div>
+        <p className="mb-4 text-sm text-neutral-600 dark:text-neutral-400">
+          {how === "api"
+            ? "Indexa asks through the providers' APIs, with web search. Automatic and repeatable; it uses your AI credit, and you see the cost first."
+            : "You ask each question in the apps people use and paste the answers here. Free, and it measures the real apps, but it's done by hand."}
+        </p>
+        {how === "paste" ? (
+          <div className="space-y-4">
+            <fieldset>
+              <legend className="mb-2 text-sm font-medium">Apps to ask</legend>
+              <div className="grid gap-2 text-sm sm:grid-cols-2">
+                {apps.map((a) => (
+                  <label key={a.id} className="flex items-center gap-2">
+                    <input
+                      type="checkbox"
+                      checked={chosenApps.includes(a.id)}
+                      onChange={(e) => setChosenApps(e.target.checked ? [...chosenApps, a.id] : chosenApps.filter((id) => id !== a.id))}
+                    />
+                    {a.label}
+                  </label>
+                ))}
+              </div>
+            </fieldset>
+            <div className="grid gap-4 sm:grid-cols-3">
+              <Field label="Answers per question" hint="Each in a new chat. More answers give tighter ranges.">
+                <input type="number" min={1} max={10} className={inputClass} value={pasteSamples} onChange={(e) => setPasteSamples(Math.max(1, Math.min(10, Number(e.target.value) || 1)))} />
+              </Field>
+            </div>
+            <p className="text-sm text-neutral-500">
+              {questionCount} questions × {chosenApps.length} {chosenApps.length === 1 ? "app" : "apps"} × {pasteSamples} ={" "}
+              {questionCount * chosenApps.length * pasteSamples} answers to paste. Answers are saved as you go, so you can do them over several sittings.
+            </p>
+          </div>
+        ) : (
+          <>
+            <ul className="space-y-3">
+              {rows.map((row) => {
+                const on = Boolean(chosen[row.key]);
+                return (
+                  <li key={row.key} className="flex flex-wrap items-center gap-3 text-sm">
+                    <label className="flex min-w-64 items-center gap-2">
+                      <input
+                        type="checkbox"
+                        disabled={!row.connected || row.models.length === 0}
+                        checked={on}
+                        onChange={(e) => changed(setChosen)({ ...chosen, [row.key]: e.target.checked ? row.models[0] : null })}
+                      />
+                      <span className={row.connected ? "" : "text-neutral-400"}>{row.title}</span>
+                    </label>
+                    {row.models.length > 1 && (
+                      <select
+                        className={`${inputClass} w-auto`}
+                        disabled={!on}
+                        value={chosen[row.key] ?? row.models[0]}
+                        onChange={(e) => changed(setChosen)({ ...chosen, [row.key]: e.target.value })}
+                      >
+                        {row.models.map((m) => (
+                          <option key={m}>{m}</option>
+                        ))}
+                      </select>
+                    )}
+                    {!row.connected && (
+                      <Link href="/settings" className="text-xs text-neutral-500 underline">
+                        {row.provider === "ollama" ? "Not running" : "Connect"}
+                      </Link>
+                    )}
+                    {row.note && row.connected && <span className="text-xs text-neutral-500">{row.note}</span>}
+                  </li>
+                );
+              })}
+            </ul>
+            <div className="mt-4 grid gap-4 sm:grid-cols-3">
+              <Field label="Answers per question" hint="AI answers vary; more samples give tighter ranges.">
+                <input type="number" min={1} max={10} className={inputClass} value={samples} onChange={(e) => changed(setSamples)(Math.max(1, Math.min(10, Number(e.target.value) || 1)))} />
+              </Field>
+              <Field label="Search from country (optional)" hint="Two letters, e.g. IN. Claude and ChatGPT localise search with it.">
+                <input className={inputClass} maxLength={2} value={country} onChange={(e) => changed(setCountry)(e.target.value.toUpperCase())} placeholder="IN" />
+              </Field>
+            </div>
+          </>
+        )}
       </Panel>
 
       {formError && <ErrorNote message={formError} />}
 
-      {!estimate ? (
+      {how === "paste" ? (
+        <button type="button" className={buttonClass} disabled={busy} onClick={startPaste}>
+          {busy ? "Preparing…" : "Start pasting answers"}
+        </button>
+      ) : !estimate ? (
         <button type="button" className={buttonClass} disabled={busy} onClick={getEstimate}>
           {busy ? "Estimating…" : "Estimate the cost"}
         </button>
@@ -462,20 +581,30 @@ export function AiVisibilityTracker() {
         <EstimatePanel estimate={estimate} budget={budget} setBudget={setBudget} busy={busy} onStart={start} onCancel={() => setEstimate(null)} />
       )}
 
-      {runId && <RunView key={runId} runId={runId} onFinished={loadRuns} onRepeat={repeat} />}
+      <div id="run-view" className="scroll-mt-4">
+        {runId && <RunView key={runId} runId={runId} tips={tips} onFinished={loadRuns} onRepeat={repeat} />}
+      </div>
 
       {runs.length > 0 && (
         <Panel title="Past runs">
           <ul className="divide-y divide-neutral-200 text-sm dark:divide-neutral-800">
             {runs.map((r) => (
               <li key={r.id} className="flex flex-wrap items-center gap-3 py-2">
-                <button type="button" className="font-medium underline" onClick={() => setRunId(r.id)}>
+                <button type="button" className="font-medium underline" onClick={() => showRun(r.id)}>
                   {r.brand ?? "?"}: {r.pack}
                 </button>
                 <span className="text-neutral-500">{new Date(r.created_at).toLocaleString()}</span>
-                <Badge tone={r.status === "complete" ? "good" : r.status === "running" ? "neutral" : "warning"}>{r.status}</Badge>
+                <Badge tone={r.status === "complete" ? "good" : r.status === "running" || r.status === "open" ? "neutral" : "warning"}>
+                  {r.status === "open" ? "pasting" : r.status}
+                </Badge>
                 <span className="text-neutral-500">{r.engines.join(", ")}</span>
-                {typeof r.spent_usd === "number" && <span className="text-neutral-500">{usd(r.spent_usd)}</span>}
+                {r.mode === "manual" ? (
+                  <span className="text-neutral-500">
+                    pasted {r.done ?? 0} of {r.planned ?? 0}
+                  </span>
+                ) : (
+                  typeof r.spent_usd === "number" && <span className="text-neutral-500">{usd(r.spent_usd)}</span>
+                )}
               </li>
             ))}
           </ul>
@@ -565,14 +694,16 @@ function EstimatePanel({
 
 // -- a run, live and finished ---------------------------------------------------
 
-function RunView({ runId, onFinished, onRepeat }: { runId: string; onFinished: () => void; onRepeat: (report: Report) => void }) {
+function RunView({ runId, tips, onFinished, onRepeat }: { runId: string; tips: string[]; onFinished: () => void; onRepeat: (report: Report) => void }) {
   const [state, setState] = useState<RunState | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [version, setVersion] = useState(0); // bumped to reload after finishing or reopening a paste run
   const finished = useRef(false);
 
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout> | undefined;
     let alive = true;
+    finished.current = false;
     const poll = () => {
       api<RunState>(`/visibility/runs/${runId}`)
         .then((data) => {
@@ -592,11 +723,23 @@ function RunView({ runId, onFinished, onRepeat }: { runId: string; onFinished: (
       alive = false;
       if (timer) clearTimeout(timer);
     };
-  }, [runId, onFinished]);
+  }, [runId, onFinished, version]);
 
   if (error) return <ErrorNote message={error} />;
   if (!state) return <Loading label="Loading the run…" />;
   const { progress, report } = state;
+  const manual = report.run.mode === "manual";
+  const reload = () => {
+    setVersion((v) => v + 1);
+    setTimeout(() => document.getElementById("run-view")?.scrollIntoView({ behavior: "smooth", block: "start" }), 100);
+  };
+  if (manual && state.status === "open") return <PasteView runId={runId} tips={tips} onSaved={onFinished} onDone={reload} />;
+  const reopen = manual
+    ? () =>
+        api(`/visibility/runs/${runId}/reopen`, {})
+          .then(reload)
+          .catch((e: Error) => setError(e.message))
+    : undefined;
   const share = progress.planned ? progress.done / progress.planned : 0;
 
   return (
@@ -624,16 +767,19 @@ function RunView({ runId, onFinished, onRepeat }: { runId: string; onFinished: (
       {Object.entries(progress.engine_errors).map(([engine, message]) => (
         <ErrorNote key={engine} message={`${engine} stopped: ${message}`} />
       ))}
-      {report.totals.answered > 0 && <VisibilityReport report={report} runId={runId} onRepeat={state.running ? undefined : onRepeat} />}
+      {report.totals.answered > 0 && <VisibilityReport report={report} runId={runId} onRepeat={state.running ? undefined : onRepeat} onReopen={reopen} />}
     </div>
   );
 }
 
 function RunStatusNote({ state }: { state: RunState }) {
   const reason = state.report.run.stop_reason;
+  const manual = state.report.run.mode === "manual";
   const text =
     state.status === "complete"
       ? null
+      : manual
+        ? `Finished with ${state.report.totals.answered} of ${state.report.run.planned ?? "?"} answers pasted. The results below use those; reopen the run to add more.`
       : reason === "budget"
         ? "Stopped at the spending limit. The answers so far are below."
         : reason === "cancelled"
@@ -695,10 +841,11 @@ function Table({ head, children }: { head: string[]; children: ReactNode }) {
   );
 }
 
-function VisibilityReport({ report, runId, onRepeat }: { report: Report; runId: string; onRepeat?: (report: Report) => void }) {
+function VisibilityReport({ report, runId, onRepeat, onReopen }: { report: Report; runId: string; onRepeat?: (report: Report) => void; onReopen?: () => void }) {
   const [answers, setAnswers] = useState<AnswerRow[] | null>(null);
   const competitorNames = Object.keys(report.overall.competitors);
   const engineLabels = Object.fromEntries(report.by_engine.map((e) => [e.engine, e.label]));
+  const manual = report.run.mode === "manual";
 
   return (
     <div className="space-y-6">
@@ -709,6 +856,11 @@ function VisibilityReport({ report, runId, onRepeat }: { report: Report; runId: 
             <a className={secondaryButtonClass} href={`/api/visibility/runs/${runId}/report.md`}>
               Download report
             </a>
+            {onReopen && (
+              <button type="button" className={secondaryButtonClass} onClick={onReopen}>
+                Add or change answers
+              </button>
+            )}
             {onRepeat && (
               <button type="button" className={secondaryButtonClass} onClick={() => onRepeat(report)}>
                 Run again
@@ -732,13 +884,13 @@ function VisibilityReport({ report, runId, onRepeat }: { report: Report; runId: 
 
       <ChangeOverTime report={report} />
 
-      <Panel title="By engine">
-        <Table head={["Engine", "Mentioned", "Site cited", "Avg. position", "Spent"]}>
+      <Panel title={manual ? "By app" : "By engine"}>
+        <Table head={manual ? ["App", "Mentioned", "Site cited", "Avg. position"] : ["Engine", "Mentioned", "Site cited", "Avg. position", "Spent"]}>
           {report.by_engine.map((e) => (
             <tr key={e.engine}>
               <td className="py-2 pr-4">
                 {e.label}
-                {!e.web_search && <span className="block text-xs text-neutral-500">no web search</span>}
+                {e.web_search === false && <span className="block text-xs text-neutral-500">no web search</span>}
               </td>
               <td className="py-2 pr-4">
                 <RateCell rate={e.mentioned} />
@@ -747,7 +899,7 @@ function VisibilityReport({ report, runId, onRepeat }: { report: Report; runId: 
                 <RateCell rate={e.cited} />
               </td>
               <td className="py-2 pr-4">{e.average_position ? e.average_position.toFixed(1) : "–"}</td>
-              <td className="py-2 pr-4">{usd(e.cost_usd)}</td>
+              {!manual && <td className="py-2 pr-4">{usd(e.cost_usd)}</td>}
             </tr>
           ))}
         </Table>
@@ -799,7 +951,7 @@ function VisibilityReport({ report, runId, onRepeat }: { report: Report; runId: 
       )}
 
       <Panel title="By question">
-        <Table head={["Question", "Engine", "Mentioned", "Site cited"]}>
+        <Table head={["Question", manual ? "App" : "Engine", "Mentioned", "Site cited"]}>
           {report.by_prompt.map((row) => (
             <tr key={`${row.intent}-${row.language}-${row.engine}`}>
               <td className="py-2 pr-4">
@@ -886,7 +1038,7 @@ function VisibilityReport({ report, runId, onRepeat }: { report: Report; runId: 
             ))}
           </ul>
         ) : (
-          <p className="text-sm text-neutral-500">The full text of every answer, as the engines gave it.</p>
+          <p className="text-sm text-neutral-500">The full text of every answer, {manual ? "as pasted" : "as the engines gave it"}.</p>
         )}
       </Panel>
 
@@ -903,13 +1055,213 @@ function VisibilityReport({ report, runId, onRepeat }: { report: Report; runId: 
       )}
 
       <p className="text-xs text-neutral-500">
-        Spent about {usd(report.cost.spent_usd)}
-        {report.cost.estimated_usd !== null && ` (estimated ${usd(report.cost.estimated_usd)})`}. {report.cost.note}
+        {manual ? (
+          "Pasted by hand from the apps, so it cost nothing."
+        ) : (
+          <>
+            Spent about {usd(report.cost.spent_usd)}
+            {report.cost.estimated_usd !== null && ` (estimated ${usd(report.cost.estimated_usd)})`}. {report.cost.note}
+          </>
+        )}
       </p>
     </div>
   );
 }
 
+
+// -- paste mode ---------------------------------------------------------------------
+
+function PasteView({ runId, tips, onSaved, onDone }: { runId: string; tips: string[]; onSaved: () => void; onDone: () => void }) {
+  const [view, setView] = useState<SlotsView | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [hideAnswered, setHideAnswered] = useState(false);
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    api<SlotsView>(`/visibility/runs/${runId}/slots`)
+      .then(setView)
+      .catch((e: Error) => setError(e.message));
+  }, [runId]);
+
+  const saved = (slot: Slot, answered: number) => {
+    setView((current) => current && { ...current, answered, slots: current.slots.map((s) => (s.key === slot.key ? slot : s)) });
+    onSaved();
+  };
+
+  const finish = async () => {
+    setBusy(true);
+    try {
+      await api(`/visibility/runs/${runId}/finish`, {});
+      onDone();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+      setBusy(false);
+    }
+  };
+
+  if (error) return <ErrorNote message={error} />;
+  if (!view) return <Loading label="Loading the questions…" />;
+
+  // One panel per question (and per extra answer), with a box for each app.
+  const groups: { key: string; prompt: string; branded: boolean; sample: number; slots: Slot[] }[] = [];
+  for (const slot of view.slots) {
+    const key = `${slot.sample}|${slot.intent}|${slot.language}`;
+    let group = groups.find((g) => g.key === key);
+    if (!group) {
+      group = { key, prompt: slot.prompt, branded: slot.branded, sample: slot.sample, slots: [] };
+      groups.push(group);
+    }
+    group.slots.push(slot);
+  }
+  const perRound = groups.filter((g) => g.sample === 1).length || 1;
+  const rounds = groups.length / perRound;
+  const share = view.planned ? view.answered / view.planned : 0;
+  const finishButton = (
+    <button type="button" className={buttonClass} disabled={busy || view.answered === 0} onClick={finish}>
+      {busy ? "Finishing…" : "Finish and see results"}
+    </button>
+  );
+
+  return (
+    <div className="space-y-6">
+      <Panel
+        title="Paste the answers"
+        actions={
+          <div className="flex gap-2">
+            <a className={secondaryButtonClass} href={`/api/visibility/runs/${runId}/answers-file.md`}>
+              Download as a file
+            </a>
+            {finishButton}
+          </div>
+        }
+      >
+        <div className="h-2 overflow-hidden rounded bg-neutral-200 dark:bg-neutral-800" role="progressbar" aria-valuenow={view.answered} aria-valuemax={view.planned}>
+          <div className="h-full bg-neutral-900 transition-all dark:bg-white" style={{ width: `${Math.round(share * 100)}%` }} />
+        </div>
+        <p className="mt-2 text-sm text-neutral-500">
+          {view.answered} of {view.planned} answers pasted. Each one is saved on this computer when you press Save, so you
+          can stop and come back to this run from Past runs.
+        </p>
+        <ul className="mt-4 list-disc space-y-1 pl-5 text-sm text-neutral-600 dark:text-neutral-400">
+          {tips.map((tip) => (
+            <li key={tip}>{tip}</li>
+          ))}
+        </ul>
+        <label className="mt-4 flex items-center gap-2 text-sm">
+          <input type="checkbox" checked={hideAnswered} onChange={(e) => setHideAnswered(e.target.checked)} />
+          Hide questions already answered
+        </label>
+      </Panel>
+
+      {groups.map((group, n) => {
+        const visible = hideAnswered ? group.slots.filter((s) => !s.answer) : group.slots;
+        if (!visible.length) return null;
+        return (
+          <Panel key={group.key} title={`Question ${(n % perRound) + 1} of ${perRound}${rounds > 1 ? ` · answer ${group.sample} of ${rounds}` : ""}`}>
+            <CopyText text={group.prompt} note={group.branded ? "Names the brand: counted separately from the headline figures." : undefined} />
+            <div className="mt-4 space-y-6">
+              {visible.map((slot) => (
+                <PasteSlot key={slot.key} runId={runId} slot={slot} onSaved={saved} />
+              ))}
+            </div>
+          </Panel>
+        );
+      })}
+
+      <div className="flex items-center gap-3">
+        {finishButton}
+        <span className="text-sm text-neutral-500">
+          Unanswered questions are left out of the results. You can reopen the run later to add them.
+        </span>
+      </div>
+    </div>
+  );
+}
+
+function CopyText({ text, note }: { text: string; note?: string }) {
+  const [copied, setCopied] = useState(false);
+  const copy = () =>
+    navigator.clipboard
+      .writeText(text)
+      .then(() => {
+        setCopied(true);
+        setTimeout(() => setCopied(false), 1500);
+      })
+      .catch(() => undefined);
+  return (
+    <div className="flex items-start gap-3 rounded-md bg-neutral-50 p-3 dark:bg-neutral-950">
+      <div className="flex-1">
+        <p className="text-sm font-medium">{text}</p>
+        {note && <p className="mt-1 text-xs text-neutral-500">{note}</p>}
+      </div>
+      <button type="button" className={secondaryButtonClass} onClick={copy}>
+        {copied ? "Copied" : "Copy"}
+      </button>
+    </div>
+  );
+}
+
+function PasteSlot({ runId, slot, onSaved }: { runId: string; slot: Slot; onSaved: (slot: Slot, answered: number) => void }) {
+  const [text, setText] = useState(slot.answer ?? "");
+  const [sources, setSources] = useState(slot.sources);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const dirty = text.trim() !== (slot.answer ?? "") || sources.trim() !== slot.sources;
+
+  const save = async () => {
+    setSaving(true);
+    setError(null);
+    try {
+      const result = await api<{ slot: Slot; answered: number }>(`/visibility/runs/${runId}/paste`, { key: slot.key, text, sources });
+      setText(result.slot.answer ?? "");
+      setSources(result.slot.sources);
+      onSaved(result.slot, result.answered);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div className="space-y-2">
+      <div className="flex flex-wrap items-center gap-3 text-sm">
+        <span className="font-medium">{slot.label}</span>
+        {slot.url && (
+          <a href={slot.url} target="_blank" rel="noreferrer" className="text-xs text-neutral-500 underline">
+            Open {slot.label} ↗
+          </a>
+        )}
+        {slot.answer && !dirty && (
+          <Badge tone="good">
+            Saved{slot.links ? ` · ${slot.links} ${slot.links === 1 ? "link" : "links"}` : " · no links"}
+          </Badge>
+        )}
+        {dirty && <span className="text-xs text-amber-700 dark:text-amber-400">Not saved yet</span>}
+      </div>
+      <textarea
+        className={`${inputClass} h-32`}
+        value={text}
+        onChange={(e) => setText(e.target.value)}
+        placeholder={`Paste the whole answer from ${slot.label} here`}
+        aria-label={`Answer from ${slot.label}`}
+      />
+      <textarea
+        className={`${inputClass} h-14 text-xs`}
+        value={sources}
+        onChange={(e) => setSources(e.target.value)}
+        placeholder="Optional: links the app listed as sources, if they weren't in the copied answer (one per line)"
+        aria-label={`Sources listed by ${slot.label}`}
+      />
+      <div className="flex items-center gap-2">
+        <button type="button" className={buttonClass} disabled={!dirty || saving} onClick={save}>
+          {saving ? "Saving…" : !text.trim() && slot.answer ? "Remove answer" : "Save"}
+        </button>
+      </div>
+      {error && <ErrorNote message={error} />}
+    </div>
+  );
+}
 
 // -- change over time ---------------------------------------------------------------
 
@@ -947,9 +1299,13 @@ function ChangeOverTime({ report }: { report: Report }) {
     api<{ runs: TrendPoint[] }>(`/visibility/trend?brand=${encodeURIComponent(report.brand.brand_name)}`)
       .then((data) => {
         setPoints(data.runs);
-        // Start by comparing with the run before this one, if there is one.
+        // Start with the latest earlier run that asked any of the same engines or apps (others share no
+        // questions with this one), then the latest earlier run, then any other.
         const index = data.runs.findIndex((p) => p.id === current);
-        const previous = index > 0 ? data.runs[index - 1] : data.runs.find((p) => p.id !== current);
+        const mine = new Set(index >= 0 ? data.runs[index].engines : []);
+        const earlier = data.runs.slice(0, Math.max(index, 0)).reverse();
+        const previous =
+          earlier.find((p) => p.engines.some((e) => mine.has(e))) ?? earlier[0] ?? data.runs.find((p) => p.id !== current);
         if (previous) setOther(previous.id);
       })
       .catch(() => setPoints([]));

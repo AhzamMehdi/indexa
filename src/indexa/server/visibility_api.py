@@ -15,7 +15,7 @@ from fastapi.responses import PlainTextResponse
 from pydantic import BaseModel, Field
 
 from indexa.ai import credentials
-from indexa.visibility import analysis, compare, costs, report, runner, store
+from indexa.visibility import analysis, compare, costs, manual, report, runner, store
 from indexa.visibility.brand import BrandError, parse_profile
 from indexa.visibility.engines import ENGINES, Location, ollama_models
 from indexa.visibility.packs import PackError, builtin_packs, inline_pack
@@ -48,23 +48,44 @@ class PlanBody(BaseModel):
     city: str | None = Field(default=None, max_length=100)
 
 
+class PasteBody(BaseModel):
+    brand: BrandBody
+    pack: str | None = Field(default=None, max_length=100)
+    prompts: list[str] | None = Field(default=None, max_length=50)
+    variables: dict[str, str] = Field(default_factory=dict, max_length=30)
+    languages: list[str] | None = Field(default=None, max_length=10)
+    apps: list[str] = Field(min_length=1, max_length=8)
+    samples: int = Field(default=1, ge=1, le=runner.MAX_SAMPLES)
+
+
+class AnswerBody(BaseModel):
+    key: str = Field(min_length=1, max_length=50)
+    # Generous limits here; manual.save_answer gives the readable message for anything over its own.
+    text: str = Field(default="", max_length=manual.MAX_ANSWER_CHARS * 2)
+    sources: str = Field(default="", max_length=manual.MAX_SOURCES_CHARS * 2)
+
+
 class RunBody(PlanBody):
     accept_estimate_usd: float = Field(ge=0)
     budget_usd: float | None = Field(default=None, gt=0, le=10000)
+
+
+def _pack(body: PlanBody | PasteBody):
+    if body.prompts:
+        return inline_pack([p for p in body.prompts if p.strip()])
+    if body.pack:
+        pack = next((p for p in builtin_packs() if p.id == body.pack), None)
+        if pack is None:
+            raise HTTPException(400, detail=f"No built-in prompt pack {body.pack!r}.")
+        return pack
+    raise HTTPException(400, detail="Choose a prompt pack or write your own prompts.")
 
 
 def _plan(body: PlanBody) -> runner.Plan:
     try:
         brand = body.brand.model_dump()
         profile = parse_profile(brand)
-        if body.prompts:
-            pack = inline_pack([p for p in body.prompts if p.strip()])
-        elif body.pack:
-            pack = next((p for p in builtin_packs() if p.id == body.pack), None)
-            if pack is None:
-                raise HTTPException(400, detail=f"No built-in prompt pack {body.pack!r}.")
-        else:
-            raise HTTPException(400, detail="Choose a prompt pack or write your own prompts.")
+        pack = _pack(body)
         engines = [runner.parse_engine(spec) for spec in body.engines]
         location = Location(country=body.country or "", city=body.city or "") if (body.country or body.city) else None
         return runner.make_plan(
@@ -185,6 +206,65 @@ def register(app: FastAPI, *, transport=None, pricing_transport=None) -> runner.
         if not brand.strip() or len(brand) > 200:
             raise HTTPException(400, detail="Give a brand name.")
         return compare.trend(brand)
+
+    # -- paste mode: answers copied by hand from the AI apps ----------------------------
+
+    def _paste_run(run_id: str) -> dict[str, Any]:
+        _load(run_id)
+        try:
+            return manual.load(run_id)
+        except manual.ManualError as exc:
+            raise HTTPException(400, detail=str(exc)) from None
+
+    def _slots_view(run: dict[str, Any]) -> dict[str, Any]:
+        slots = manual.slots(run)
+        return {"id": run["id"], "status": run["status"], "planned": run["planned"], "answered": sum(1 for s in slots if s["answer"]), "slots": slots}
+
+    @app.get("/api/visibility/apps")
+    async def apps():
+        return {"apps": [{"id": k, **v} for k, v in manual.APPS.items()], "tips": manual.TIPS}
+
+    @app.post("/api/visibility/paste")
+    async def start_paste(body: PasteBody):
+        try:
+            profile = parse_profile(body.brand.model_dump())
+            run = manual.new_run(profile, _pack(body), body.apps, samples=body.samples, variables=body.variables, languages=body.languages)
+        except (BrandError, PackError, runner.VisibilityError) as exc:
+            raise HTTPException(400, detail=str(exc)) from exc
+        return {"id": run["id"]}
+
+    @app.get("/api/visibility/runs/{run_id}/slots")
+    async def paste_slots(run_id: str):
+        return _slots_view(_paste_run(run_id))
+
+    @app.post("/api/visibility/runs/{run_id}/paste")
+    async def paste_answer(run_id: str, body: AnswerBody):
+        _paste_run(run_id)
+        try:
+            manual.save_answer(run_id, body.key, body.text, body.sources)
+        except manual.ManualError as exc:
+            raise HTTPException(400, detail=str(exc)) from None
+        view = _slots_view(manual.load(run_id))
+        return {"slot": next(s for s in view["slots"] if s["key"] == body.key), "answered": view["answered"], "planned": view["planned"]}
+
+    @app.post("/api/visibility/runs/{run_id}/finish")
+    async def finish_paste(run_id: str):
+        _paste_run(run_id)
+        return {"status": manual.finish(run_id)["status"]}
+
+    @app.post("/api/visibility/runs/{run_id}/reopen")
+    async def reopen_paste(run_id: str):
+        _paste_run(run_id)
+        return {"status": manual.reopen(run_id)["status"]}
+
+    @app.get("/api/visibility/runs/{run_id}/answers-file.md", response_class=PlainTextResponse)
+    async def paste_file(run_id: str):
+        run = _paste_run(run_id)
+        return PlainTextResponse(
+            manual.to_file(run),
+            media_type="text/markdown; charset=utf-8",
+            headers={"Content-Disposition": f'attachment; filename="indexa-answers-{run_id}.md"'},
+        )
 
     @app.post("/api/visibility/runs/{run_id}/cancel")
     async def cancel(run_id: str):

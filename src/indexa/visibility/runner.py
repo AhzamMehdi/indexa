@@ -107,6 +107,19 @@ class Plan:
         return [(n, p, e) for n in range(1, self.samples + 1) for p in self.prompts for e in self.engines]
 
 
+def render_prompts(
+    profile: BrandProfile, pack: Pack, variables: dict[str, str] | None = None, languages: list[str] | None = None
+) -> list[RenderedPrompt]:
+    """The pack's prompts with every variable filled in, optionally in some languages only."""
+    prompts = render(pack, {**(variables or {}), "brand": profile.name})
+    if languages:
+        unknown = sorted(set(languages) - {p.language for p in prompts})
+        if unknown:
+            raise VisibilityError(f"the pack has no {', '.join(unknown)} prompts")
+        prompts = [p for p in prompts if p.language in languages]
+    return prompts
+
+
 def make_plan(
     profile: BrandProfile,
     pack: Pack,
@@ -123,13 +136,7 @@ def make_plan(
         raise VisibilityError("the same engine is listed twice")
     if not 1 <= samples <= MAX_SAMPLES:
         raise VisibilityError(f"samples must be between 1 and {MAX_SAMPLES}")
-    values = {**(variables or {}), "brand": profile.name}
-    prompts = render(pack, values)
-    if languages:
-        unknown = sorted(set(languages) - {p.language for p in prompts})
-        if unknown:
-            raise VisibilityError(f"the pack has no {', '.join(unknown)} prompts")
-        prompts = [p for p in prompts if p.language in languages]
+    prompts = render_prompts(profile, pack, variables, languages)
     plan = Plan(profile, pack, prompts, engines, samples, {k: v for k, v in (variables or {}).items()}, location)
     if plan.answers > MAX_ANSWERS:
         raise VisibilityError(f"that's {plan.answers} answers; the limit is {MAX_ANSWERS} per run")

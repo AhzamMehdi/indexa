@@ -23,6 +23,12 @@ from collections import Counter, defaultdict
 from typing import Any
 
 from indexa.visibility import DISCLAIMER
+
+MANUAL_DISCLAIMER = (
+    "Answers were pasted by hand from the apps, so they reflect that account's history, settings, location and "
+    "personalisation at the time. Links count as citations only where the copied answer kept them. AI answers vary "
+    "between chats: rates describe this sample only, with 95% intervals showing how uncertain they are."
+)
 from indexa.visibility.brand import BrandProfile, Entity, Matcher, normalise, same_site
 from indexa.visibility.packs import language_name
 from indexa.visibility.stats import rate
@@ -174,8 +180,10 @@ def build_report(run: dict[str, Any], samples: list[dict[str, Any]], profile: Br
     return {
         "schema_version": 1,
         "run": {
-            **{k: run.get(k) for k in ("id", "created_at", "finished_at", "status", "stop_reason", "samples_per_prompt", "location", "budget_usd", "variables")},
+            **{k: run.get(k) for k in ("id", "created_at", "finished_at", "status", "stop_reason", "samples_per_prompt", "location", "budget_usd", "variables", "planned")},
+            "mode": run.get("mode", "api"),
             "engines": [e["id"] for e in run.get("engines", [])],
+            "apps": [e["model"] for e in run.get("engines", []) if e.get("provider") == "app"],
         },
         "brand": profile.to_dict(),
         "pack": run.get("pack"),
@@ -206,5 +214,5 @@ def build_report(run: dict[str, Any], samples: list[dict[str, Any]], profile: Br
             for s in samples
             if s.get("outcome") == "error"
         ][:20],
-        "disclaimer": DISCLAIMER,
+        "disclaimer": MANUAL_DISCLAIMER if run.get("mode") == "manual" else DISCLAIMER,
     }

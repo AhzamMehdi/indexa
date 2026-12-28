@@ -66,6 +66,7 @@ Still to do: final visual design, saved reports, an end-to-end browser test suit
 | V0-026 | Brand representation against the brand profile | Partial: sentences naming the brand are collected beside the official description for a person to compare. No automatic judgement. |
 | V0-027 | Prompt pack loader (YAML, validated) | Done: every problem reported at once; four built-in packs, CC BY 4.0. |
 | V0-028 | Paired-language prompts sharing intent IDs | Done: packs declare languages and every intent must have each one; per-language variable values (`city@hi`). Hindi and Hinglish translations are drafts awaiting a fluent speaker's review. |
+| (§ AI visibility) | Paste mode for the consumer apps | Done: `indexa visibility paste` / `import` and "The apps" in the app. The person asks each question in ChatGPT, Perplexity, Gemini, Copilot and others and pastes the answers; they're stored as samples (`app:<name>`), so reports, comparisons and trends work unchanged. Free, nothing sent anywhere. |
 | (§ AI visibility) | Change over time | Done: `indexa visibility compare` and `trend`, the app's Change over time panel and an MCP tool. Only questions both runs asked of the same engine are compared; changes carry 95% intervals (Newcombe's method from Wilson intervals) and are called up or down only when the interval excludes zero. Scheduled runs are not built yet. |
 | V0-019, V0-020 | Skill execution on pre-fetched data, with output validation | Next |
 | V0-021 | AI-generated fixes. Each audit rule already includes a deterministic recommendation. | Next |

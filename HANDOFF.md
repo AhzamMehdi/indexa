@@ -26,7 +26,7 @@ indexa                                  # opens http://localhost:8484
 Checks to run before committing:
 
 ```bash
-pytest -q                               # 270 tests, all passing at handoff
+pytest -q                               # 280 tests, all passing at handoff
 cd apps/web && npm run lint && npm run build
 ```
 
@@ -40,7 +40,7 @@ cd apps/web && npm run lint && npm run build
 | `src/indexa/server/visibility_api.py` | `/api/visibility/*`: packs, engines, estimate, runs (needs the accepted estimate), progress, reports |
 | `src/indexa/server/launch.py` | `indexa` / `indexa ui`: picks a port, opens the browser |
 | `src/indexa/ai/` | AI connections: provider list, OS keychain storage, key checks, OpenRouter OAuth (PKCE), app linking |
-| `src/indexa/visibility/` | AI visibility: `packs` (YAML loader), `brand` (profiles, matching), `engines` (one adapter per provider), `runner` (sampling, retries, budget), `analysis` (mentions, citations, report), `compare` (change between runs, trend), `stats` (Wilson intervals), `costs` + `pricing.json`, `store` (runs and usage ledger), `report` (Markdown), `commands` (CLI) |
+| `src/indexa/visibility/` | AI visibility: `packs` (YAML loader), `brand` (profiles, matching), `engines` (one adapter per provider), `runner` (sampling, retries, budget), `manual` (paste mode: answers pasted from the apps, and the answers file), `analysis` (mentions, citations, report), `compare` (change between runs, trend), `stats` (Wilson intervals), `costs` + `pricing.json`, `store` (runs and usage ledger), `report` (Markdown), `commands` (CLI) |
 | `src/indexa/prompt_packs/` | Built-in packs (CC BY 4.0): `global-saas`, `global-local-services`, `india-local-services`, `india-d2c` |
 | `src/indexa/mcp_server.py` | `indexa mcp`: 12 read-only MCP tools |
 | `src/indexa/cli.py` | All commands (`visibility` lives in `visibility/commands.py`) |
@@ -51,7 +51,7 @@ cd apps/web && npm run lint && npm run build
 ## State at handoff
 
 - **Git:** branch `main`, remote `origin` = github.com/AhzamMehdi/indexa (**private**), everything pushed.
-- **Done:** phase 1 audit engine and CLI, local app with 15 tools, Settings page, AI connections, MCP server and app linking, and phase 2 AI visibility (V0-022 to V0-028; V0-026 partial), including comparing runs over time. Details: [docs/roadmap.md](docs/roadmap.md).
+- **Done:** phase 1 audit engine and CLI, local app with 15 tools, Settings page, AI connections, MCP server and app linking, and phase 2 AI visibility (V0-022 to V0-028; V0-026 partial), including comparing runs over time and a paste mode for the consumer apps. Details: [docs/roadmap.md](docs/roadmap.md).
 - **Styling is a placeholder**: plain Tailwind in `apps/web/src/components/ui.tsx`. The user said they will change the visuals later.
 
 ## Open items, in rough priority order
@@ -76,6 +76,7 @@ cd apps/web && npm run lint && npm run build
 - **Next.js 16 differs from older versions.** Read `apps/web/AGENTS.md` and the docs in `apps/web/node_modules/next/dist/docs/` before changing the web app. Static export (`output: "export"`) rules out rewrites, the proxy file, cookies and `dynamicParams: true`. `next.config.ts` switches to dev-only rewrites through `PHASE_DEVELOPMENT_SERVER`.
 - **MCP SDK v2:** use `from mcp.server.mcpserver import MCPServer`, not `FastMCP`, which is the v1 name. Called in-process, tools raise `ToolError` and return a `CallToolResult`; over the protocol an error becomes an error result. `indexa mcp` must never print to stdout.
 - **Anthropic SDK 2.x runs on `httpx2`**, not `httpx`: test transports for it must be `httpx2.MockTransport`. It sends the key in an `Authorization` header, and API version `2026-10-21`.
+- **Paste runs are `status: "open"`** until finished, so `store.mark_interrupted()` (which only touches `"running"`) leaves them alone. Their samples are rewritten whole on each save (`store.save_samples`), because an answer can be edited or removed. Don't automate the consumer apps (browser automation or scraping of ChatGPT and the like): their terms forbid it, which is why paste mode exists.
 - **Measurement integrity:** don't add the server-side `fallbacks` parameter to Claude requests. A fallback model would answer instead of the one being measured; refusals are recorded as outcomes. Web search is called directly (`allowed_callers: ["direct"]`) so every consulted result is in the response.
 - **Keys:** handle them only through `indexa.ai.credentials`. Never log them, put them in error messages or return them from an endpoint. Environment variables take priority over stored keys.
 - **Subscription sign-ins:** don't make Indexa call `claude -p`, `codex exec` or `cursor-agent` to power its own features. Anthropic's terms forbid routing requests through Pro, Max or Ultra plan credentials in third-party apps; OpenAI and Cursor have similar limits. Linking runs the other way, with the apps calling Indexa over MCP.

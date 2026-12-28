@@ -10,7 +10,11 @@ htmlcov/
 
 # Local configuration and generated reports
 indexa.toml
-report.*
+# reports written by `indexa audit -o ...` (not source files such as visibility/report.py)
+/report.*
+report.json
+report.md
+report.html
 *.report.json
 .env
 

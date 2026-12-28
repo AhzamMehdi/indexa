@@ -28,17 +28,7 @@ def add_parser(sub: argparse._SubParsersAction) -> None:
         description="Ask each engine each prompt several times, store every answer, and report how often the brand "
         "is mentioned and its site cited. Shows the estimated cost and asks before sending anything.",
     )
-    brand = run.add_argument_group("brand")
-    brand.add_argument("--brand", metavar="FILE", help="brand profile (YAML or JSON: brand_name, website, aliases, competitors...)")
-    brand.add_argument("--brand-name", help="the brand's name (default: from --site)")
-    brand.add_argument("--site", help="the brand's website, e.g. example.com")
-    brand.add_argument("--alias", action="append", default=[], help="another name the brand goes by (repeatable)")
-    brand.add_argument("--competitor", action="append", default=[], metavar="NAME[=SITE]", help="a competitor to track (repeatable)")
-    prompts = run.add_argument_group("prompts")
-    prompts.add_argument("--pack", help="built-in pack ID or YAML file (see `indexa visibility packs`)")
-    prompts.add_argument("--prompt", action="append", default=[], help="a prompt of your own instead of a pack (repeatable)")
-    prompts.add_argument("--var", action="append", default=[], metavar="NAME=VALUE", help="fill a pack variable; NAME@hi=... for one language")
-    prompts.add_argument("--language", action="append", default=[], help="only ask prompts in this language (repeatable)")
+    _add_brand_and_prompts(run)
     engines = run.add_argument_group("engines")
     engines.add_argument(
         "--engine",
@@ -60,6 +50,25 @@ def add_parser(sub: argparse._SubParsersAction) -> None:
     output.add_argument("-o", "--output", help="write the report to a file")
     output.add_argument("-q", "--quiet", action="store_true", help="no progress lines")
 
+    paste = actions.add_parser(
+        "paste",
+        help="measure the AI apps themselves: write the questions to a file, then paste in their answers",
+        description="Paste mode, for the apps people use (ChatGPT, Perplexity, Gemini...), which can't be measured "
+        "automatically. Writes a Markdown file with every question. Ask each one in the app, paste the answer into "
+        "the file, then run `indexa visibility import FILE`. Free: nothing is sent anywhere.",
+    )
+    _add_brand_and_prompts(paste)
+    asking = paste.add_argument_group("apps")
+    asking.add_argument("--app", action="append", default=[], required=True, metavar="APP", help="the app to ask (repeatable): " + ", ".join(_app_ids()))
+    asking.add_argument("--samples", type=int, default=1, help="answers per question and app, each in a new chat (1-10, default 1)")
+    paste.add_argument("-o", "--output", help="the file to write (default: indexa-answers-<run id>.md)")
+
+    imp = actions.add_parser("import", help="read a filled-in answers file from `indexa visibility paste` and report")
+    imp.add_argument("file")
+    imp.add_argument("--keep-open", action="store_true", help="don't finish the run, so more answers can be added")
+    imp.add_argument("--format", choices=FORMATS, default="text")
+    imp.add_argument("-o", "--output", help="write the report to a file")
+
     actions.add_parser("runs", help="list saved runs")
 
     compare = actions.add_parser("compare", help="what changed between two saved runs, on the questions both asked")
@@ -80,6 +89,26 @@ def add_parser(sub: argparse._SubParsersAction) -> None:
     report.add_argument("-o", "--output")
 
 
+def _app_ids() -> list[str]:
+    from indexa.visibility.manual import APPS
+
+    return list(APPS)
+
+
+def _add_brand_and_prompts(parser: argparse.ArgumentParser) -> None:
+    brand = parser.add_argument_group("brand")
+    brand.add_argument("--brand", metavar="FILE", help="brand profile (YAML or JSON: brand_name, website, aliases, competitors...)")
+    brand.add_argument("--brand-name", help="the brand's name (default: from --site)")
+    brand.add_argument("--site", help="the brand's website, e.g. example.com")
+    brand.add_argument("--alias", action="append", default=[], help="another name the brand goes by (repeatable)")
+    brand.add_argument("--competitor", action="append", default=[], metavar="NAME[=SITE]", help="a competitor to track (repeatable)")
+    prompts = parser.add_argument_group("prompts")
+    prompts.add_argument("--pack", help="built-in pack ID or YAML file (see `indexa visibility packs`)")
+    prompts.add_argument("--prompt", action="append", default=[], help="a prompt of your own instead of a pack (repeatable)")
+    prompts.add_argument("--var", action="append", default=[], metavar="NAME=VALUE", help="fill a pack variable; NAME@hi=... for one language")
+    prompts.add_argument("--language", action="append", default=[], help="only ask prompts in this language (repeatable)")
+
+
 def _err(message: str) -> None:
     print(f"indexa: {message}", file=sys.stderr)
 
@@ -94,9 +123,19 @@ def _write(text: str, output: str | None) -> None:
 
 def main(args: argparse.Namespace) -> int:
     action = getattr(args, "visibility_command", None)
-    handlers = {"packs": _packs, "engines": _engines, "run": _run, "runs": _runs, "report": _report, "compare": _compare, "trend": _trend}
+    handlers = {
+        "packs": _packs,
+        "engines": _engines,
+        "run": _run,
+        "paste": _paste,
+        "import": _import,
+        "runs": _runs,
+        "report": _report,
+        "compare": _compare,
+        "trend": _trend,
+    }
     if action not in handlers:
-        print("usage: indexa visibility {packs,engines,run,runs,report,compare,trend} ...  (indexa visibility run --help)", file=sys.stderr)
+        print("usage: indexa visibility {" + ",".join(handlers) + "} ...  (indexa visibility run --help)", file=sys.stderr)
         return EXIT_USAGE
     return handlers[action](args)
 
@@ -219,15 +258,11 @@ def _run(args: argparse.Namespace) -> int:
     from indexa.visibility import analysis, report, runner, store
     from indexa.visibility.brand import BrandError
     from indexa.visibility.engines import Location
-    from indexa.visibility.packs import PackError, find_pack, inline_pack
+    from indexa.visibility.packs import PackError
 
     try:
         profile = _profile(args)
-        if args.prompt and args.pack:
-            raise ValueError("use --pack or --prompt, not both")
-        if not args.prompt and not args.pack:
-            raise ValueError("choose prompts with --pack (see `indexa visibility packs`) or --prompt")
-        pack = inline_pack(args.prompt) if args.prompt else find_pack(args.pack)
+        pack = _pack_from_args(args)
         engines = [runner.parse_engine(e) for e in args.engine] if args.engine else runner.connected_engines()
         location = Location(country=args.country or "", city=args.city or "") if (args.country or args.city) else None
         plan = runner.make_plan(
@@ -319,7 +354,10 @@ def _runs(args: argparse.Namespace) -> int:
         print("No runs yet. Start one with `indexa visibility run`.")
         return EXIT_OK
     for r in runs:
-        spent = f"${r['spent_usd']:.2f}" if isinstance(r.get("spent_usd"), (int, float)) else "–"
+        if r.get("mode") == "manual":
+            spent = f"pasted {r.get('done') or 0}/{r.get('planned') or 0}"
+        else:
+            spent = f"${r['spent_usd']:.2f}" if isinstance(r.get("spent_usd"), (int, float)) else "–"
         print(f"{r['id']}  {r['status']:<9} {r['brand'] or '?':<20} {r['pack'] or '':<40} {spent}")
     return EXIT_OK
 
@@ -374,4 +412,72 @@ def _trend(args: argparse.Namespace) -> int:
 
     result = compare.trend(args.brand_name)
     _write(json.dumps(result, ensure_ascii=False, indent=2) if args.format == "json" else report.trend_text(result), None)
+    return EXIT_OK
+
+
+def _pack_from_args(args: argparse.Namespace):
+    from indexa.visibility.packs import find_pack, inline_pack
+
+    if args.prompt and args.pack:
+        raise ValueError("use --pack or --prompt, not both")
+    if not args.prompt and not args.pack:
+        raise ValueError("choose prompts with --pack (see `indexa visibility packs`) or --prompt")
+    return inline_pack(args.prompt) if args.prompt else find_pack(args.pack)
+
+
+def _paste(args: argparse.Namespace) -> int:
+    from indexa.visibility import manual
+    from indexa.visibility.brand import BrandError
+    from indexa.visibility.packs import PackError
+
+    try:
+        profile = _profile(args)
+        run = manual.new_run(
+            profile, _pack_from_args(args), args.app, samples=args.samples, variables=_variables(args.var), languages=args.language or None
+        )
+    except (BrandError, PackError, ValueError) as exc:  # VisibilityError is a ValueError
+        _err(str(exc))
+        return EXIT_USAGE
+    path = Path(args.output or f"indexa-answers-{run['id']}.md")
+    try:
+        path.write_text(manual.to_file(run), encoding="utf-8")
+    except OSError as exc:
+        _err(f"couldn't write {path}: {exc.strerror or exc}")
+        return EXIT_USAGE
+    apps = ", ".join(e["label"] for e in run["engines"])
+    print(f"Wrote {run['planned']} questions to ask ({apps}) to {path}")
+    print(f"Ask each one in the app, paste the answers into the file, then run:\n  indexa visibility import {path}")
+    for tip in manual.TIPS:
+        print(f"  - {tip}")
+    return EXIT_OK
+
+
+def _import(args: argparse.Namespace) -> int:
+    from indexa.visibility import analysis, manual, report, store
+    from indexa.visibility.brand import parse_profile
+
+    try:
+        content = Path(args.file).read_text(encoding="utf-8")
+    except OSError as exc:
+        _err(f"couldn't read {args.file}: {exc.strerror or exc}")
+        return EXIT_USAGE
+    try:
+        run, answered = manual.import_file(content, finish_run=not args.keep_open)
+    except store.RunNotFound as exc:
+        _err(f"the file is for run {exc.args[0]}, which isn't saved on this computer")
+        return EXIT_USAGE
+    except manual.ManualError as exc:
+        _err(str(exc))
+        return EXIT_USAGE
+    print(f"Saved {answered} of {run['planned']} answers to run {run['id']} ({run['status']}).", file=sys.stderr)
+    if not answered:
+        _err("no answers in the file yet: paste each answer under its question's Answer: line")
+        return EXIT_USAGE
+    built = analysis.build_report(run, store.load_samples(run["id"]), parse_profile(run["brand"]))
+    if args.format == "json":
+        _write(json.dumps(built, ensure_ascii=False, indent=2), args.output)
+    elif args.format == "markdown":
+        _write(report.to_markdown(built), args.output)
+    else:
+        _write(report.summary_text(built), args.output)
     return EXIT_OK

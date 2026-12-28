@@ -62,6 +62,15 @@ def append_sample(run_id: str, sample: dict[str, Any]) -> None:
         handle.write(json.dumps(sample, ensure_ascii=False) + "\n")
 
 
+def save_samples(run_id: str, samples: list[dict[str, Any]]) -> None:
+    """Replace a run's samples in one step (paste mode, where answers can be edited)."""
+    path = run_dir(run_id) / "samples.jsonl"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_name(path.name + ".tmp")
+    temporary.write_text("".join(json.dumps(s, ensure_ascii=False) + "\n" for s in samples), encoding="utf-8")
+    os.replace(temporary, path)
+
+
 def load_run(run_id: str) -> dict[str, Any]:
     path = run_dir(run_id) / "run.json"
     try:
@@ -102,6 +111,8 @@ def list_runs(limit: int = 50) -> list[dict[str, Any]]:
                 "pack": (run.get("pack") or {}).get("name"),
                 "engines": [e.get("label", e.get("id")) for e in run.get("engines", [])],
                 "planned": run.get("planned"),
+                "done": run.get("done"),
+                "mode": run.get("mode", "api"),
                 "spent_usd": run.get("spent_usd"),
             }
         )

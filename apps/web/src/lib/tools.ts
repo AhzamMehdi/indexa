@@ -17,7 +17,7 @@ export const RUNS_IN: Record<RunsIn, { short: string; long: string }> = {
   browser: { short: "Offline", long: "Runs in this page. Nothing is sent anywhere" },
   ai: {
     short: "Uses your AI",
-    long: "Sends prompts to the AI providers you've connected, billed to your accounts with them. You see the cost estimate first, and answers stay on your computer",
+    long: "Asks the AI providers you've connected, billed to your accounts with them after you see the cost, or lets you paste answers from the AI apps for free. Answers stay on your computer",
   },
 };
 
