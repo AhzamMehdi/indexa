@@ -23,4 +23,20 @@ What a person writes by hand:
 | `src/lib/install.ts` | Install steps for each operating system, and the install prompt |
 | `src/lib/site.ts` | The repository address, navigation and site description |
 
+## Look and borrowed components
+
+Black, white and greys, set in Geist; red only marks errors. Visitors can switch to light. The colours are variables at the top of `src/app/globals.css`.
+
+`src/components/vendor/` holds components copied from three MIT-licensed libraries, each with its licence:
+
+| From | Used for |
+|---|---|
+| [Bencho](https://bencho.dev/) | The dotted icon on the home page (changed to draw Indexa's icon) |
+| [Arc](https://uiarc.dev/) | Copy icon and feedback, and the segmented switches |
+| [affectUI](https://www.affectui.com/) | The AI tool call cards |
+
+Their notices are served at `/third-party-licenses.txt`. Update `public/third-party-licenses.txt` when adding or removing one.
+
+## Commands
+
 Write `{site}` in a command wherever the visitor's own domain belongs.

@@ -15,12 +15,11 @@ function toggleTheme() {
 
 export function Logo() {
   return (
-    <svg viewBox="0 0 32 32" width="28" height="28" aria-hidden="true">
-      <rect width="32" height="32" rx="7" fill="#047857" />
-      <rect x="6" y="20" width="4" height="6" rx="1" fill="#6ee7b7" />
-      <rect x="12" y="16" width="4" height="10" rx="1" fill="#6ee7b7" />
-      <rect x="20" y="14" width="6" height="12" rx="1" fill="#fff" />
-      <circle cx="23" cy="9" r="3" fill="#fff" />
+    <svg viewBox="5 5 22 22" width="22" height="22" fill="currentColor" aria-hidden="true">
+      <rect x="6" y="20" width="4" height="6" rx="1" opacity="0.5" />
+      <rect x="12" y="16" width="4" height="10" rx="1" opacity="0.5" />
+      <rect x="20" y="14" width="6" height="12" rx="1" />
+      <circle cx="23" cy="9" r="3" />
     </svg>
   );
 }
@@ -57,10 +56,15 @@ export function Footer() {
   return (
     <footer className="footer">
       <div className="wide">
-        <p>Indexa is open source under AGPL-3.0-or-later.</p>
+        <p>
+          Indexa is open source under AGPL-3.0-or-later. This site uses components from{" "}
+          <a href="https://www.affectui.com/">affectUI</a>, <a href="https://uiarc.dev/">Arc</a> and{" "}
+          <a href="https://bencho.dev/">Bencho</a>.
+        </p>
         <nav aria-label="Footer">
           <a href={REPO_URL}>Source code</a>
           <a href={`${REPO_URL}/issues`}>Report a problem</a>
+          <a href="/third-party-licenses.txt">Licences</a>
           <a href="/llms.txt">llms.txt</a>
         </nav>
       </div>

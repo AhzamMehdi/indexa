@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useState, type ReactNode } from "react";
 import { defaultCommand, getCommand, type GroupId } from "@/lib/commands";
 import { INDEXA } from "@/lib/data";
+import { ASK } from "./AgentDemo";
 import { CommandBar, CommandText, CopyButton } from "./Copy";
 import { Tabs } from "./Tabs";
 
@@ -20,8 +21,6 @@ NOTICES (8)
   No robots.txt  crawlability.robots_missing
   ...
 11 findings: 0 errors, 3 warnings, 8 notices.`;
-
-const ASK = "Use Indexa to audit {site} and fix what it finds in this project.";
 
 function Card({ slug, title, children, aside }: { slug: string; title: string; children: ReactNode; aside: ReactNode }) {
   const command = getCommand(slug)!;
@@ -159,7 +158,7 @@ export function IndexStack() {
     <Tabs
       className="stack"
       label="What do you want to do?"
-      tabs={tabs.map((t) => ({ ...t, hue: t.id }))}
+      tabs={tabs}
       value={active}
       onChange={setActive}
     />

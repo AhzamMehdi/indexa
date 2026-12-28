@@ -28,6 +28,7 @@ Checks to run before committing:
 ```bash
 pytest -q                               # 305 tests, all passing at handoff
 cd apps/web && npm run lint && npm run build
+python -m build && python scripts/check_dist.py dist   # only when changing packaging
 ```
 
 ## Where things live
@@ -44,6 +45,7 @@ cd apps/web && npm run lint && npm run build
 | `src/indexa/prompt_packs/` | Built-in packs (CC BY 4.0): `global-saas`, `global-local-services`, `india-local-services`, `india-d2c` |
 | `src/indexa/mcp_server.py` | `indexa mcp`: 12 read-only MCP tools |
 | `src/indexa/cli.py` | All commands (`visibility` lives in `visibility/commands.py`) |
+| `scripts/check_dist.py`, `docs/releasing.md` | Release checks and steps; the version lives only in `src/indexa/__init__.py` |
 | `src/indexa/paths.py` | `config_dir()` (settings) and `data_dir()` (runs, usage ledger); `INDEXA_HOME` overrides both |
 | `apps/web/` | Next.js 16 interface, static export, copied into the package by `npm run build`. The tracker is `src/components/tools/visibility-tools.tsx` |
 | `tests/` | pytest. `conftest.py` swaps in an in-memory keyring, a fake home folder, a temporary `INDEXA_HOME`, and blocks live price lookups for every test |
@@ -57,10 +59,10 @@ cd apps/web && npm run lint && npm run build
 ## Open items, in rough priority order
 
 1. **Run AI visibility against the real APIs.** Every engine adapter is tested against the provider's documented request and response format (checked 2026-12-20), and the whole app flow was run against a fake OpenRouter, but no real key has been used. The user needs to connect a provider first. Start small: `indexa visibility run --site <site> --pack global-saas --var category=... --var audience=... --samples 1 --engine <one engine>`. Then check: the Gemini Interactions API response (only its documented sample was available, and its usage fields beyond total input/output tokens are unknown), Gemini's citation URLs (redirect or direct), OpenRouter's annotations for `perplexity/sonar`, and how far the estimates are from real usage.
-2. **Try background runs for real.** Scheduled runs are built and tested, but the OS scheduler entry (`indexa visibility schedule background on`) has only been tested with `schtasks`, `launchctl` and `crontab` replaced by fakes. Installing it changes the user's Task Scheduler, so ask first; check it appears as "Indexa scheduled runs", that `pythonw.exe` runs without a window, and that a due schedule runs from it (see `schedule.log` in the data folder).
+2. **Background runs: a due schedule hasn't run from them yet.** With the user's yes (2026-12-28), "Indexa scheduled runs" was added to their Windows Task Scheduler: hourly, only while signed in, normal rights, running `.venv\Scripts\pythonw.exe -m indexa visibility schedule run-due --quiet` from this checkout. It ran hourly with result 0, but the user has no schedules (no provider connected), so a real scheduled run from it is untested. launchd and cron are tested only with fakes. `schtasks` defaults also apply: it won't start on battery and stops if the laptop is unplugged; creating the task from XML would allow both, if that matters. Remove it with `indexa visibility schedule background off`.
 3. **Try app linking in real sessions.** Tests cover the config edits, a stdio round trip and a live audit over MCP, but no real Claude Code, Codex, Cursor or Gemini session has used it yet. `indexa link claude-code` changes the user's Claude Code settings, so ask first.
 4. **Hindi and Hinglish prompts need a fluent speaker's review** (`india-*` packs, marked draft). Then mark them `reviewed`.
-5. **Release packaging.** The wheel must include the built UI (`src/indexa/ui/static`, git-ignored), `pricing.json` and the packs (already in package-data). Add a release workflow that runs `npm run build` before `python -m build`. Check that the name "indexa" is free on PyPI.
+5. **First release: needs the user.** Packaging is done: [`release.yml`](.github/workflows/release.yml) builds the interface, the packages, checks them (`scripts/check_dist.py`), runs the tests against the installed wheel and publishes on a `v*` tag; see [docs/releasing.md](docs/releasing.md). A local build was checked the same way (305 tests passed against the installed wheel). Still needed: the user deciding to publish at all (a PyPI package is public, source included, even with a private repo), and their PyPI trusted-publisher setup. No PyPI project was called `indexa` on 2026-12-28. The workflow hasn't run on GitHub yet.
 6. **Rest of phase 2:** skills on pre-fetched data (V0-019, V0-020), AI-generated fixes (V0-021), experiments format (V0-029). Perplexity directly (its new Agent API) if the user wants it; OpenRouter covers it now.
 7. **Unverified live path:** PageSpeed Insights has only been tested with mocked responses.
 8. **Decisions to confirm with the user:**

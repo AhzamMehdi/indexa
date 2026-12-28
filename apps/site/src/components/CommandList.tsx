@@ -23,7 +23,7 @@ export function CommandList() {
         const commands = matches.filter((c) => c.group === g.id);
         if (!commands.length) return null;
         return (
-          <section key={g.id} className="group" data-hue={g.id} aria-labelledby={`group-${g.id}`}>
+          <section key={g.id} className="group" aria-labelledby={`group-${g.id}`}>
             <h2 id={`group-${g.id}`}>{g.name}</h2>
             <ul>
               {commands.map((c) => (

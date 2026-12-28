@@ -3,19 +3,17 @@
 import { activateLine, INSTALL_STEPS, OS_NAMES, type Os } from "@/lib/install";
 import { useOs } from "@/lib/store";
 import { CodeBlock } from "./Copy";
+import SegmentedControl from "./vendor/arc/segmented-control";
 
 export function OsSwitch() {
   const [os, setOs] = useOs();
   return (
-    <fieldset className="switch">
-      <legend className="sr-only">Your operating system</legend>
-      {(Object.keys(OS_NAMES) as Os[]).map((id) => (
-        <label key={id}>
-          <input type="radio" name="os" checked={os === id} onChange={() => setOs(id)} />
-          <span>{OS_NAMES[id]}</span>
-        </label>
-      ))}
-    </fieldset>
+    <SegmentedControl
+      label="Your operating system"
+      value={os}
+      onValueChange={(value) => setOs(value as Os)}
+      options={(Object.keys(OS_NAMES) as Os[]).map((id) => ({ value: id, label: OS_NAMES[id] }))}
+    />
   );
 }
 

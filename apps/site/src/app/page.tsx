@@ -1,9 +1,10 @@
 import Link from "next/link";
-import { AppSetup } from "@/components/AppSetup";
+import { AgentDemo } from "@/components/AgentDemo";
 import { CommandBar } from "@/components/Copy";
 import { IndexStack } from "@/components/IndexStack";
 import { InstallSteps, OsSwitch } from "@/components/Install";
 import { SiteField } from "@/components/SiteField";
+import { AsciiWake } from "@/components/vendor/bencho/ascii-wake";
 import { AREAS, INDEXA } from "@/lib/data";
 import { pageMeta } from "@/lib/meta";
 import { REPO_URL, SITE_DESCRIPTION, SITE_NAME, SITE_URL } from "@/lib/site";
@@ -39,8 +40,9 @@ export default function Home() {
               Indexa is an open-source command-line tool that runs on your computer. Copy a command, run it, and find out what to fix.{" "}
               <Link href="/install/">Install it first</Link>
             </p>
+            <SiteField />
           </div>
-          <SiteField />
+          <AsciiWake />
         </div>
         <IndexStack />
       </section>
@@ -77,9 +79,10 @@ export default function Home() {
             Link Indexa and your app gets {INDEXA.mcpTools.length} read-only tools. It can audit your site, explain each finding,
             and fix the code you have open.
           </p>
-          <p><Link href="/ai-apps/">Prompts to try, and every tool</Link></p>
+          <div className="link-command"><CommandBar cmd="indexa link claude-code" /></div>
+          <p><Link href="/ai-apps/">Set up Codex, Cursor or Gemini CLI</Link></p>
         </div>
-        <AppSetup />
+        <AgentDemo />
       </section>
 
       <section className="wide section" aria-labelledby="checks">

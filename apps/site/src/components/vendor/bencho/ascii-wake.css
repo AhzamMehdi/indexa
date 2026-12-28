@@ -1,0 +1,3 @@
+/* From Bencho (MIT, see LICENSE), adjusted to scale and to let touch scroll the page. */
+.asc { position: relative; max-width: 100%; touch-action: pan-y; user-select: none; -webkit-user-select: none; }
+.asc-canvas { display: block; width: 100%; height: 100%; color: var(--foreground); }

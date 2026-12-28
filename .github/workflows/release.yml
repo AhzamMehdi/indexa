@@ -1,0 +1,91 @@
+name: Release
+
+# Push a tag such as v0.1.0 to build, check and publish to PyPI.
+# Run it by hand (Actions > Release > Run workflow) to build and check without publishing.
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # The browser interface is generated and git-ignored: build it into src/indexa/ui/static first.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: apps/web/package-lock.json
+      - name: Build the interface
+        working-directory: apps/web
+        run: |
+          npm ci
+          npm run build
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+      - name: Build the packages
+        run: |
+          pip install build twine
+          python -m build
+          twine check --strict dist/*
+          python scripts/check_dist.py dist
+      - name: Check the tag matches the version
+        if: startsWith(github.ref, 'refs/tags/')
+        run: |
+          # The version comes from __version__ in src/indexa/__init__.py.
+          if [ ! -f "dist/indexa-${GITHUB_REF_NAME#v}-py3-none-any.whl" ]; then
+            echo "The tag $GITHUB_REF_NAME doesn't match the version built: $(ls dist)" >&2
+            exit 1
+          fi
+
+      # Test what will be published, not the source tree: the tests import indexa from the installed wheel.
+      - name: Install the wheel and run the tests against it
+        run: |
+          python -m venv /tmp/try
+          /tmp/try/bin/pip install dist/*.whl pytest jsonschema
+          /tmp/try/bin/python -c "import indexa, sys; assert 'site-packages' in indexa.__file__, indexa.__file__"
+          /tmp/try/bin/python -m pytest -q -p no:cacheprovider
+      - name: Start the installed app and load its pages
+        run: |
+          export INDEXA_HOME=/tmp/indexa-home
+          /tmp/try/bin/indexa --version
+          /tmp/try/bin/indexa ui --port 8484 --no-browser &
+          app=$!
+          for _ in $(seq 30); do curl -fs http://localhost:8484/api/health && break; sleep 1; done
+          curl -fs http://localhost:8484/ | grep -q "<title>Indexa"
+          curl -fs http://localhost:8484/tools/ai-visibility-tracker/ > /dev/null
+          curl -fs http://localhost:8484/api/visibility/packs > /dev/null
+          kill "$app"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist
+          path: dist/
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    # PyPI trusted publishing: no token is stored in GitHub. Set it up once on pypi.org
+    # (see docs/releasing.md) and create a "pypi" environment in the repository settings.
+    environment:
+      name: pypi
+      url: https://pypi.org/project/indexa/
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: dist/
+      - uses: pypa/gh-action-pypi-publish@release/v1

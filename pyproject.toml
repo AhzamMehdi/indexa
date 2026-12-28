@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "indexa"
-version = "0.1.0"
+dynamic = ["version"]  # from indexa.__version__ (src/indexa/__init__.py)
 description = "See how search engines and AI systems find, read and describe your website. Runs on your computer."
 readme = "README.md"
 license = "AGPL-3.0-or-later"
@@ -34,6 +34,9 @@ dev = ["pytest>=8", "jsonschema>=4"]
 
 [project.scripts]
 indexa = "indexa.cli:main"
+
+[tool.setuptools.dynamic]
+version = { attr = "indexa.__version__" }
 
 [tool.setuptools.packages.find]
 where = ["src"]

@@ -27,7 +27,7 @@ export default async function CommandPage({ params }: Props) {
       />
       <nav className="sidebar" aria-label="Commands">
         {GROUPS.map((g) => (
-          <div key={g.id} data-hue={g.id}>
+          <div key={g.id}>
             <p>{g.name}</p>
             <ul>
               {COMMANDS.filter((c) => c.group === g.id).map((c) => (
@@ -39,7 +39,7 @@ export default async function CommandPage({ params }: Props) {
           </div>
         ))}
       </nav>
-      <article data-hue={command.group}>
+      <article>
         <div className="doc-head">
           <h1>{command.title}</h1>
           <CopyButton text={commandMarkdown(command)} label="Copy page for AI" />

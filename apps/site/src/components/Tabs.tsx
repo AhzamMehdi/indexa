@@ -2,7 +2,7 @@
 
 import { useId, useRef, type KeyboardEvent, type ReactNode } from "react";
 
-export type Tab = { id: string; label: string; hue?: string; panel: ReactNode };
+export type Tab = { id: string; label: string; panel: ReactNode };
 
 /** Accessible tabs. Panels share one grid cell, so switching never moves the page. */
 export function Tabs({
@@ -47,7 +47,6 @@ export function Tabs({
             aria-controls={`${base}-${t.id}-panel`}
             aria-selected={t.id === value}
             tabIndex={t.id === value ? 0 : -1}
-            data-hue={t.hue}
             onClick={() => onChange(t.id)}
           >
             {t.label}
@@ -62,7 +61,6 @@ export function Tabs({
             id={`${base}-${t.id}-panel`}
             aria-labelledby={`${base}-${t.id}`}
             data-active={t.id === value}
-            data-hue={t.hue}
           >
             {t.panel}
           </div>

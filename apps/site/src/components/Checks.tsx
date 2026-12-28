@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { AREAS, INDEXA, type Severity } from "@/lib/data";
 import { CopyButton } from "./Copy";
+import SegmentedControl from "./vendor/arc/segmented-control";
 
 const SEVERITIES: { id: Severity; name: string }[] = [
   { id: "error", name: "Errors" },
@@ -44,17 +45,18 @@ export function Checks() {
       <div className="filter">
         <label htmlFor="check-filter">Filter checks</label>
         <input id="check-filter" type="search" value={query} onChange={(e) => setQuery(e.target.value)} />
-        <fieldset className="switch">
-          <legend className="sr-only">Severity</legend>
-          {[{ id: "all" as const, name: "All" }, ...SEVERITIES].map((s) => (
-            <label key={s.id}>
-              <input type="radio" name="severity" checked={severity === s.id} onChange={() => setSeverity(s.id)} />
-              <span>
-                {s.name} {s.id === "all" ? INDEXA.rules.length : INDEXA.rules.filter((r) => r.severity === s.id).length}
-              </span>
-            </label>
-          ))}
-        </fieldset>
+        <SegmentedControl
+          label="Severity"
+          value={severity}
+          onValueChange={(value) => setSeverity(value as Severity | "all")}
+          options={[
+            { value: "all", label: `All ${INDEXA.rules.length}` },
+            ...SEVERITIES.map((s) => ({
+              value: s.id,
+              label: `${s.name} ${INDEXA.rules.filter((r) => r.severity === s.id).length}`,
+            })),
+          ]}
+        />
       </div>
       <p className="sr-only" role="status">{count} checks shown</p>
       {areas.map((a) => (
