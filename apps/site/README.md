@@ -9,7 +9,9 @@ npm run lint
 npm run build      # writes a static site to out/, for any static host
 ```
 
-Set `NEXT_PUBLIC_SITE_URL` (for example `https://indexa.example`) when building for a real domain. Canonical links, the sitemap, `llms.txt` and share images use it.
+It's published at https://ahzammehdi.github.io/indexa/ by [`site.yml`](../../.github/workflows/site.yml), on every push to `main` that changes this folder. If you add a custom domain in the repository's Pages settings, run that workflow again so links use it.
+
+To publish it elsewhere, set `NEXT_PUBLIC_SITE_URL` (for example `https://indexa.example`) when building for a real domain. Canonical links, the sitemap, `llms.txt` and share images use it.
 
 ## Keeping it in step with the CLI
 

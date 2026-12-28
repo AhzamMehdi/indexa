@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { NAV, REPO_URL } from "@/lib/site";
+import { BASE_PATH, NAV, REPO_URL } from "@/lib/site";
 import { Search } from "./Search";
 
 function toggleTheme() {
@@ -64,8 +64,8 @@ export function Footer() {
         <nav aria-label="Footer">
           <a href={REPO_URL}>Source code</a>
           <a href={`${REPO_URL}/issues`}>Report a problem</a>
-          <a href="/third-party-licenses.txt">Licences</a>
-          <a href="/llms.txt">llms.txt</a>
+          <a href={`${BASE_PATH}/third-party-licenses.txt`}>Licences</a>
+          <a href={`${BASE_PATH}/llms.txt`}>llms.txt</a>
         </nav>
       </div>
     </footer>
