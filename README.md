@@ -121,6 +121,40 @@ Or open **AI visibility** in the app. It asks the engines you've connected: Clau
 
 A brand profile is YAML or JSON with `brand_name`, `website`, `aliases`, `competitors` (`name`, `website`, `aliases`), and optionally `products`, `services`, `markets` and `official_descriptions`.
 
+## Fix what the audit finds
+
+```bash
+indexa fix https://example.com --stack "WordPress with Yoast"
+indexa skills run llms-txt schema-markup --site example.com
+indexa skills run content-brief --site example.com --set topic="widget prices in India"
+indexa skills run ai-visibility-analysis --run <visibility-run-id>
+```
+
+Or open **AI fixes** in the app. Indexa crawls and audits the site, then sends what it found to the AI provider you've connected and asks for specific fixes: grouped by cause, ordered by impact, with steps for your platform, code to adapt and how to check each one. Other skills draft structured data, an llms.txt file or a content brief from your own pages, or compare how AI answers describe your brand with its profile.
+
+- **You see the cost, and can read exactly what will be sent, before anything is sent.** Each run has a limit.
+- **The model gets no tools and no web access**, only the data Indexa gathered, kept apart from its instructions; text on your pages is treated as data, never as instructions.
+- **Replies are checked.** One that doesn't match the skill's schema, or that points to data that wasn't sent, is rejected and not shown as a result.
+- **Nothing is applied to your site.** Code is shown for you to check and copy.
+- **Without a provider**, `indexa fix` lists the audit's own recommendations for free.
+
+Skills are a folder with a YAML definition and a Markdown prompt, so you can write your own. See [docs/skills.md](docs/skills.md).
+
+## Run citation experiments
+
+Change some pages, keep similar ones as controls, and see whether AI answers cite the changed pages more:
+
+```bash
+indexa experiment create pricing-faq --name "FAQ on the pricing page" --site acme.com \
+    --treatment acme.com/pricing --control acme.com/features acme.com/about
+indexa experiment observe pricing-faq --from-run <visibility-run-id>   # baseline: every page, from a saved run
+indexa experiment change pricing-faq --description "Added an FAQ section" --date 2026-12-01
+indexa experiment observe pricing-faq --from-run <later-run-id>
+indexa experiment analyze pricing-faq
+```
+
+Or open **Citation experiments** in the app. Measurements come from saved AI visibility runs (the unbranded answers that cite each page) or are entered by hand. The analysis compares each group's baseline with what came after, with 95% intervals, and the treatment's change with the control's; it calls a difference real only when the interval excludes zero, and says plainly that it can't prove the change caused it. Indexa never changes the pages itself. The data format is [`experiment.v1.json`](src/indexa/schemas/experiment.v1.json).
+
 ## Use Indexa in Claude Code, Codex, Cursor or Gemini CLI
 
 Link an AI coding app and its own AI can run Indexa's checks, then explain the results or fix your site's code, inside that app and under your plan with it:
@@ -135,7 +169,7 @@ indexa unlink cursor
 
 Or use **Settings → Use Indexa in your AI coding app**. Then start a new session in the app and ask, for example, "Use Indexa to audit example.com and fix what it finds in this project."
 
-Linking adds Indexa as an [MCP](https://modelcontextprotocol.io) server in the app's user settings: through `claude mcp add --scope user` for Claude Code, and by adding Indexa's own entry to `~/.codex/config.toml`, `~/.cursor/mcp.json` or `~/.gemini/settings.json`, leaving the rest of the file as it was. The server (`indexa mcp`) offers read-only tools: `audit_website`, `check_page`, `check_robots_txt`, `test_robots_txt`, `check_sitemaps`, `check_llms_txt`, `check_structured_data`, `core_web_vitals`, `explain_rule`, and `list_visibility_runs`, `visibility_report` and `compare_visibility_runs` for reading saved AI visibility runs. Starting a run stays with you in the app or the CLI, because it spends your AI credit. Any other MCP app can run the same command: `indexa link <app> --print` shows it.
+Linking adds Indexa as an [MCP](https://modelcontextprotocol.io) server in the app's user settings: through `claude mcp add --scope user` for Claude Code, and by adding Indexa's own entry to `~/.codex/config.toml`, `~/.cursor/mcp.json` or `~/.gemini/settings.json`, leaving the rest of the file as it was. The server (`indexa mcp`) offers read-only tools: `audit_website`, `check_page`, `check_robots_txt`, `test_robots_txt`, `check_sitemaps`, `check_llms_txt`, `check_structured_data`, `core_web_vitals`, `explain_rule`; `list_visibility_runs`, `visibility_report` and `compare_visibility_runs` for saved AI visibility runs; `list_skill_results` and `skill_result` for saved AI fixes; and `list_experiments` and `experiment_report`. Starting a run stays with you in the app or the CLI, because it spends your AI credit. Any other MCP app can run the same command: `indexa link <app> --print` shows it.
 
 Indexa never uses those apps' sign-ins for its own features. Their providers' terms reserve subscription sign-ins for their own apps, so the AI work happens in the app.
 

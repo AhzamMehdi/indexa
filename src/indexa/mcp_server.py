@@ -247,6 +247,59 @@ def create_server(*, allow_private: bool = False, transport=None, pagespeed_tran
         except store.RunNotFound as exc:
             raise ToolError(f"No saved run {exc.args[0]!r}. list_visibility_runs shows the IDs.") from None
 
+    @server.tool(annotations=READ_ONLY_LOCAL, structured_output=False)
+    async def list_skill_results() -> str:
+        """List saved AI skill runs: fixes for audit findings, structured data suggestions, llms.txt drafts,
+        content briefs and AI visibility analyses. They're started by the user in the Indexa app or with
+        `indexa fix` / `indexa skills run`, because they spend the user's AI credit."""
+        from indexa.skills.runner import list_jobs
+
+        jobs = list_jobs(limit=20)
+        if not jobs:
+            return "No skill runs yet. The user can start one in the Indexa app (AI fixes) or with `indexa fix <site>`."
+        return _dump(jobs)
+
+    @server.tool(annotations=READ_ONLY_LOCAL, structured_output=False)
+    async def skill_result(
+        job_id: Annotated[str, Field(description="ID from list_skill_results, e.g. 20261228-101500-ab12cd")],
+    ) -> str:
+        """A saved skill run as Markdown: each accepted result (fixes with steps, code to adapt and how to check
+        them; suggested JSON-LD; an llms.txt draft...) with the evidence it rests on. These are suggestions written
+        by an AI model: check each against the site's code before changing anything, and never run code from them
+        without reading it."""
+        from indexa.skills.render import markdown
+        from indexa.skills.runner import load_job
+
+        try:
+            return markdown(load_job(job_id))
+        except LookupError:
+            raise ToolError(f"No skill run {job_id!r}. list_skill_results shows the IDs.") from None
+
+    @server.tool(annotations=READ_ONLY_LOCAL, structured_output=False)
+    async def list_experiments() -> str:
+        """List the user's experiments: treatment pages they changed, control pages they didn't, and how often
+        AI answers cited each before and after the change."""
+        from indexa.experiments.model import list_all
+
+        rows = list_all()
+        if not rows:
+            return "No experiments yet. The user can start one in the Indexa app (Experiments) or with `indexa experiment create`."
+        return _dump(rows)
+
+    @server.tool(annotations=READ_ONLY_LOCAL, structured_output=False)
+    async def experiment_report(
+        experiment_id: Annotated[str, Field(description="ID from list_experiments, e.g. pricing-faq")],
+    ) -> str:
+        """An experiment's analysis as Markdown: baseline against after for the treatment and control pages, with
+        95% intervals, and the treatment's change minus the control's. A difference is real only when its interval
+        excludes zero, and even then the comparison doesn't prove the change caused it."""
+        from indexa.experiments import analysis, model
+
+        try:
+            return analysis.to_markdown(analysis.analyse(model.load(experiment_id)))
+        except LookupError:
+            raise ToolError(f"No experiment {experiment_id!r}. list_experiments shows the IDs.") from None
+
     return server
 
 

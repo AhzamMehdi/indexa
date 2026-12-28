@@ -5,7 +5,7 @@ export type CategoryId = "audit" | "crawling" | "ai" | "metadata" | "structured-
 
 export type Category = { id: CategoryId; name: string; description: string };
 
-export type RunsIn = "live" | "api" | "browser" | "ai";
+export type RunsIn = "live" | "api" | "browser" | "ai" | "fixes";
 
 /** Privacy labels: short for cards, long for the tool page. */
 export const RUNS_IN: Record<RunsIn, { short: string; long: string }> = {
@@ -15,6 +15,10 @@ export const RUNS_IN: Record<RunsIn, { short: string; long: string }> = {
   },
   api: { short: "Offline", long: "Checked by Indexa on your computer. Nothing is fetched or sent anywhere" },
   browser: { short: "Offline", long: "Runs in this page. Nothing is sent anywhere" },
+  fixes: {
+    short: "Uses your AI",
+    long: "Your computer visits the site, then sends what it found to the AI provider you've connected, billed to your account with them after you see the cost. Without one, it lists the audit's own recommendations for free. Results stay on your computer",
+  },
   ai: {
     short: "Uses your AI",
     long: "Asks the AI providers you've connected, billed to your accounts with them after you see the cost, or lets you paste answers from the AI apps for free. Answers stay on your computer",
@@ -42,12 +46,27 @@ export const CATEGORIES: Category[] = [
 
 export const TOOLS: Tool[] = [
   {
+    slug: "ai-fixes",
+    name: "AI fixes",
+    summary: "Turn audit findings into specific fixes for your platform, and draft JSON-LD, llms.txt or a content brief from your own pages.",
+    category: "audit",
+    runsIn: "fixes",
+    popular: true,
+  },
+  {
     slug: "ai-visibility-tracker",
     name: "AI visibility tracker",
     summary: "Ask ChatGPT, Claude, Gemini and Perplexity your customers' questions and measure how often they mention and cite you.",
     category: "ai",
     runsIn: "ai",
     popular: true,
+  },
+  {
+    slug: "citation-experiments",
+    name: "Citation experiments",
+    summary: "Change some pages, keep similar ones as controls, and measure whether AI answers cite the changed pages more.",
+    category: "ai",
+    runsIn: "api",
   },
   {
     slug: "website-audit",

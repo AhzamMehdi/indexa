@@ -117,6 +117,12 @@ def _parser() -> argparse.ArgumentParser:
     from indexa.visibility import commands as visibility_commands
 
     visibility_commands.add_parser(sub)
+    from indexa.skills import commands as skills_commands
+
+    skills_commands.add_parser(sub)
+    from indexa.experiments import commands as experiment_commands
+
+    experiment_commands.add_parser(sub)
     return parser
 
 
@@ -617,5 +623,13 @@ def main(argv: list[str] | None = None) -> int:
         from indexa.visibility import commands as visibility_commands
 
         return visibility_commands.main(args)
+    if args.command in ("skills", "fix"):
+        from indexa.skills import commands as skills_commands
+
+        return skills_commands.main(args)
+    if args.command == "experiment":
+        from indexa.experiments import commands as experiment_commands
+
+        return experiment_commands.main(args)
     parser.print_help()
     return EXIT_USAGE

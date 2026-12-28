@@ -17,6 +17,7 @@ from bs4 import BeautifulSoup, MarkupResemblesLocatorWarning, XMLParsedAsHTMLWar
 from indexa.crawler.urls import normalize_url, same_site
 
 _WS = re.compile(r"\s+")
+TEXT_EXCERPT_CHARS = 6000  # kept for AI skills (indexa.skills); never written to reports
 _NON_CONTENT_TAGS = ("script", "style", "noscript", "template", "svg", "iframe")
 # Mount points used by common client-side frameworks (React, Vue, Next.js, Nuxt, Gatsby, Angular, Svelte).
 _MOUNT_IDS = ("root", "app", "__next", "__nuxt", "___gatsby", "svelte", "app-root")
@@ -71,6 +72,7 @@ class PageData:
     open_graph: dict[str, str] = field(default_factory=dict)
     hreflang: list[tuple[str, str]] = field(default_factory=list)
     word_count: int = 0
+    text_excerpt: str = ""  # the start of the visible text, for AI skills only; not in reports
     script_count: int = 0
     app_shell_signals: list[str] = field(default_factory=list)
 
@@ -243,5 +245,7 @@ def parse_html(body: bytes, page_url: str, root_host: str, charset: str | None =
     body_tag = soup.find("body") or soup
     for tag in body_tag.find_all(_NON_CONTENT_TAGS):
         tag.decompose()
-    data.word_count = len(clean_text(body_tag.get_text(" ")).split())
+    visible = clean_text(body_tag.get_text(" "))
+    data.word_count = len(visible.split())
+    data.text_excerpt = visible[:TEXT_EXCERPT_CHARS]
     return data

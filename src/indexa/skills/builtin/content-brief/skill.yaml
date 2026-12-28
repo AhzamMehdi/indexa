@@ -1,0 +1,87 @@
+id: content-brief
+version: 1.0.0
+name: Content brief
+summary: Plans a page on a topic you choose, from what the site already says and how it's structured.
+license: AGPL-3.0-or-later
+inputs: [pages, page_text, findings]
+fields:
+  topic:
+    label: Topic or question
+    help: What the page should answer, e.g. "how much does a website audit cost in India".
+    required: true
+  audience:
+    label: Who it's for
+    help: e.g. small business owners in Mumbai, developers new to SEO.
+max_output_tokens: 10000
+expected_output_tokens: 4000
+output_schema:
+  type: object
+  additionalProperties: false
+  required: [summary, approach, titles, outline, evidence]
+  properties:
+    summary:
+      type: string
+      title: Summary
+      maxLength: 1200
+    approach:
+      type: string
+      title: New page or existing one
+      maxLength: 600
+    titles:
+      type: array
+      title: Title options
+      minItems: 1
+      maxItems: 5
+      items: {type: string, maxLength: 120}
+    meta_description: {type: string, title: Meta description, maxLength: 320}
+    intent: {type: string, title: What the reader wants, maxLength: 600}
+    outline:
+      type: array
+      title: Outline
+      minItems: 2
+      maxItems: 15
+      items:
+        type: object
+        additionalProperties: false
+        required: [heading, points]
+        properties:
+          heading: {type: string, maxLength: 160}
+          points:
+            type: array
+            minItems: 1
+            maxItems: 8
+            items: {type: string, maxLength: 400}
+          evidence:
+            type: array
+            items: {type: string, pattern: "^[PF][0-9]+$"}
+    questions:
+      type: array
+      title: Questions to answer plainly
+      maxItems: 10
+      items: {type: string, maxLength: 250}
+    internal_links:
+      type: array
+      title: Internal links
+      maxItems: 12
+      items:
+        type: object
+        additionalProperties: false
+        required: [url, anchor, direction, evidence]
+        properties:
+          url: {type: string, maxLength: 500}
+          anchor: {type: string, title: Link text, maxLength: 120}
+          direction: {type: string, title: Direction, enum: [link from the new page, link to the new page]}
+          evidence:
+            type: array
+            minItems: 1
+            items: {type: string, pattern: "^P[0-9]+$"}
+    facts_to_check:
+      type: array
+      title: Facts to check before publishing
+      maxItems: 15
+      items: {type: string, maxLength: 300}
+    evidence:
+      type: array
+      minItems: 1
+      maxItems: 30
+      items: {type: string, pattern: "^[PF][0-9]+$"}

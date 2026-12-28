@@ -1,0 +1,90 @@
+id: ai-visibility-analysis
+version: 1.0.0
+name: AI visibility analysis
+summary: Reads an AI visibility run and compares how AI answers describe the brand with its profile, then suggests what to work on.
+license: AGPL-3.0-or-later
+inputs: [brand, visibility, answers]
+max_output_tokens: 10000
+expected_output_tokens: 4000
+output_schema:
+  type: object
+  additionalProperties: false
+  required: [summary, representation, actions]
+  properties:
+    summary:
+      type: string
+      title: Summary
+      maxLength: 1500
+    representation:
+      type: array
+      title: How the answers describe the brand
+      maxItems: 15
+      items:
+        type: object
+        additionalProperties: false
+        required: [claim, matches_profile, evidence]
+        properties:
+          claim: {type: string, title: What the answers say, maxLength: 400}
+          matches_profile: {type: string, title: Matches the profile, enum: [yes, partly, no, not in the profile]}
+          comment: {type: string, title: Comment, maxLength: 500}
+          evidence:
+            type: array
+            minItems: 1
+            maxItems: 15
+            items: {type: string, pattern: "^[ABV][0-9]+$"}
+    missing:
+      type: array
+      title: Not mentioned in the answers
+      maxItems: 10
+      items:
+        type: object
+        additionalProperties: false
+        required: [point, evidence]
+        properties:
+          point: {type: string, maxLength: 400}
+          evidence:
+            type: array
+            minItems: 1
+            items: {type: string, pattern: "^[ABV][0-9]+$"}
+    gaps:
+      type: array
+      title: Where others appear instead
+      maxItems: 10
+      items:
+        type: object
+        additionalProperties: false
+        required: [title, detail, evidence]
+        properties:
+          title: {type: string, maxLength: 160}
+          detail: {type: string, maxLength: 700}
+          evidence:
+            type: array
+            minItems: 1
+            items: {type: string, pattern: "^[ABV][0-9]+$"}
+    actions:
+      type: array
+      title: What to work on
+      minItems: 1
+      maxItems: 10
+      items:
+        type: object
+        additionalProperties: false
+        required: [title, why, steps, evidence]
+        properties:
+          title: {type: string, maxLength: 160}
+          why: {type: string, title: Why, maxLength: 700}
+          steps:
+            type: array
+            title: Steps
+            minItems: 1
+            maxItems: 8
+            items: {type: string, maxLength: 500}
+          evidence:
+            type: array
+            minItems: 1
+            items: {type: string, pattern: "^[ABV][0-9]+$"}
+    cautions:
+      type: array
+      title: Read with care
+      maxItems: 8
+      items: {type: string, maxLength: 400}

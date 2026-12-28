@@ -1,0 +1,80 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/AhzamMehdi/indexa/schemas/experiment.v1.json",
+  "title": "Indexa experiment",
+  "description": "Treatment and control pages, the changes made to the treatment pages, and dated observations of each page. Observations dated before the first change are the baseline. Within schema_version 1, fields may be added but not removed or renamed.",
+  "type": "object",
+  "required": ["schema_version", "id", "name", "site", "metric", "pages", "changes", "observations", "created_at", "updated_at"],
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {"const": 1},
+    "id": {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]{1,62}[a-z0-9]$"},
+    "name": {"type": "string", "minLength": 1, "maxLength": 2000},
+    "hypothesis": {"type": "string", "maxLength": 2000},
+    "site": {"type": "string", "pattern": "^https?://"},
+    "metric": {
+      "description": "What an observation counts: answers that cited the page, or that cited it or listed it among their sources.",
+      "enum": ["cited", "in_sources"]
+    },
+    "pages": {
+      "type": "array",
+      "minItems": 2,
+      "maxItems": 50,
+      "items": {
+        "type": "object",
+        "required": ["url", "role"],
+        "additionalProperties": false,
+        "properties": {
+          "url": {"type": "string", "pattern": "^https?://"},
+          "role": {"enum": ["treatment", "control"]},
+          "label": {"type": "string", "maxLength": 200}
+        }
+      },
+      "allOf": [
+        {"contains": {"properties": {"role": {"const": "treatment"}}}},
+        {"contains": {"properties": {"role": {"const": "control"}}}}
+      ]
+    },
+    "changes": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "date", "description", "pages"],
+        "additionalProperties": false,
+        "properties": {
+          "id": {"type": "string", "pattern": "^c[0-9]+$"},
+          "date": {"type": "string", "format": "date", "pattern": "^\\d{4}-\\d{2}-\\d{2}$"},
+          "description": {"type": "string", "minLength": 1, "maxLength": 2000},
+          "pages": {"type": "array", "items": {"type": "string"}}
+        }
+      }
+    },
+    "observations": {
+      "type": "array",
+      "maxItems": 5000,
+      "items": {
+        "type": "object",
+        "required": ["id", "date", "page", "k", "n", "source"],
+        "additionalProperties": false,
+        "properties": {
+          "id": {"type": "string", "pattern": "^o[0-9]+$"},
+          "date": {"type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$"},
+          "page": {"type": "string"},
+          "k": {"type": "integer", "minimum": 0, "description": "Answers that cited the page."},
+          "n": {"type": "integer", "minimum": 1, "description": "Answers looked at."},
+          "source": {
+            "type": "object",
+            "required": ["type"],
+            "properties": {
+              "type": {"enum": ["manual", "visibility-run"]},
+              "run": {"type": "string"}
+            }
+          },
+          "note": {"type": "string", "maxLength": 2000}
+        }
+      }
+    },
+    "created_at": {"type": "string"},
+    "updated_at": {"type": "string"}
+  }
+}

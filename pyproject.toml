@@ -44,7 +44,7 @@ where = ["src"]
 [tool.setuptools.package-data]
 # ui/static is the built browser interface (apps/web, `npm run build`); it is
 # generated, so it's git-ignored and included in release builds.
-indexa = ["schemas/*.json", "ui/static/**/*", "visibility/*.json", "prompt_packs/*.md", "prompt_packs/**/*.yaml"]
+indexa = ["schemas/*.json", "ui/static/**/*", "visibility/*.json", "prompt_packs/*.md", "prompt_packs/**/*.yaml", "skills/builtin/*/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

@@ -20,6 +20,13 @@ Request and response formats, as documented (checked 2026-12-20):
   ``url_citation`` annotations. The response reports its own cost.
 * Ollama: local chat with no web search, so answers come only from what the
   model learned in training.
+
+:meth:`Engine.generate` is the other kind of call, used by AI skills
+(:mod:`indexa.skills`): a system instruction and a prompt, with no tools and
+no web search, so the model works only from the data it's given. Gemini takes
+the system instruction as ``system_instruction`` and the output cap as
+``generation_config.max_output_tokens``; OpenAI as ``instructions`` and
+``max_output_tokens``.
 """
 
 from __future__ import annotations
@@ -148,6 +155,10 @@ class Engine:
     async def ask(self, prompt: str, location: Location | None = None) -> Answer:  # pragma: no cover - interface
         raise NotImplementedError
 
+    async def generate(self, system: str, prompt: str, *, max_tokens: int = MAX_TOKENS, schema: dict[str, Any] | None = None) -> Answer:
+        """Answer ``prompt`` under the ``system`` instruction, with no tools or web search."""
+        raise NotImplementedError  # pragma: no cover - interface
+
     async def _post(self, url: str, headers: dict[str, str], body: dict[str, Any]) -> dict[str, Any]:
         try:
             async with httpx.AsyncClient(timeout=TIMEOUT, transport=self.transport) as client:
@@ -224,26 +235,8 @@ class AnthropicEngine(Engine):
                     *messages[:-1],
                     {"role": "assistant", "content": [*messages[-1]["content"], *response.content]},
                 ]
-        except anthropic.AuthenticationError:
-            raise EngineError("Anthropic rejected the credentials (HTTP 401). Reconnect it in Settings.", fatal=True) from None
-        except anthropic.PermissionDeniedError:
-            raise EngineError("These Anthropic credentials can't use this model or web search (HTTP 403).", fatal=True) from None
-        except anthropic.RateLimitError as exc:
-            raise EngineError("Anthropic rate limit reached (HTTP 429)", retryable=True, retry_after=_retry_after(exc)) from None
-        except (anthropic.APITimeoutError, anthropic.APIConnectionError):
-            raise EngineError("couldn't reach the Claude API", retryable=True) from None
-        except anthropic.APIStatusError as exc:
-            status = exc.status_code
-            detail = _anthropic_detail(exc)
-            if status >= 500 or status in (408, 409):
-                raise EngineError(f"the Claude API returned HTTP {status}", retryable=True) from None
-            if "credit balance" in detail.lower():
-                raise EngineError("Your Claude Console organization has no credits left.", fatal=True) from None
-            raise EngineError(f"the Claude API returned HTTP {status}" + (f": {detail}" if detail else ""), fatal=True) from None
-        except anthropic.AnthropicError:
-            raise EngineError(
-                "No Claude credentials found. Run `ant auth login` or connect an API key in Settings.", fatal=True
-            ) from None
+        except anthropic.AnthropicError as exc:
+            raise _anthropic_error(exc, "this model or web search") from None
         finally:
             if client is not None:
                 await client.close()
@@ -270,6 +263,55 @@ class AnthropicEngine(Engine):
         if outcome == "answered" and not text:
             outcome = "empty"
         return Answer(text, outcome, unique(citations), unique(sources), queries, usage, model, stop_reason)
+
+    async def generate(self, system: str, prompt: str, *, max_tokens: int = MAX_TOKENS, schema: dict[str, Any] | None = None) -> Answer:
+        import anthropic
+
+        client = None
+        try:
+            client = self._client()
+            response = await client.messages.create(
+                model=self.model, max_tokens=max_tokens, system=system, messages=[{"role": "user", "content": prompt}]
+            )
+        except anthropic.AnthropicError as exc:
+            raise _anthropic_error(exc, "this model") from None
+        finally:
+            if client is not None:
+                await client.close()
+        text = "".join(block.text for block in response.content if getattr(block, "type", "") == "text").strip()
+        u = response.usage
+        usage = {
+            "input_tokens": (u.input_tokens or 0)
+            + (getattr(u, "cache_creation_input_tokens", 0) or 0)
+            + (getattr(u, "cache_read_input_tokens", 0) or 0),
+            "output_tokens": u.output_tokens or 0,
+            "searches": 0,
+        }
+        stop_reason = response.stop_reason or ""
+        outcome = {"refusal": "refused", "max_tokens": "truncated"}.get(stop_reason, "answered" if text else "empty")
+        return Answer(text, outcome, usage=usage, model=response.model or self.model, stop_reason=stop_reason)
+
+
+def _anthropic_error(exc: Any, using: str) -> EngineError:
+    import anthropic
+
+    if isinstance(exc, anthropic.AuthenticationError):
+        return EngineError("Anthropic rejected the credentials (HTTP 401). Reconnect it in Settings.", fatal=True)
+    if isinstance(exc, anthropic.PermissionDeniedError):
+        return EngineError(f"These Anthropic credentials can't use {using} (HTTP 403).", fatal=True)
+    if isinstance(exc, anthropic.RateLimitError):
+        return EngineError("Anthropic rate limit reached (HTTP 429)", retryable=True, retry_after=_retry_after(exc))
+    if isinstance(exc, (anthropic.APITimeoutError, anthropic.APIConnectionError)):
+        return EngineError("couldn't reach the Claude API", retryable=True)
+    if isinstance(exc, anthropic.APIStatusError):
+        status = exc.status_code
+        detail = _anthropic_detail(exc)
+        if status >= 500 or status in (408, 409):
+            return EngineError(f"the Claude API returned HTTP {status}", retryable=True)
+        if "credit balance" in detail.lower():
+            return EngineError("Your Claude Console organization has no credits left.", fatal=True)
+        return EngineError(f"the Claude API returned HTTP {status}" + (f": {detail}" if detail else ""), fatal=True)
+    return EngineError("No Claude credentials found. Run `ant auth login` or connect an API key in Settings.", fatal=True)
 
 
 def _retry_after(exc: Any) -> float | None:
@@ -304,7 +346,15 @@ class OpenAIEngine(Engine):
     async def ask(self, prompt: str, location: Location | None = None) -> Answer:
         if not self.key:
             raise EngineError("OpenAI isn't connected. Add an API key in Settings.", fatal=True)
-        data = await self._post(OPENAI_URL, {"Authorization": f"Bearer {self.key}"}, self.body(prompt, location))
+        return self._answer(await self._post(OPENAI_URL, {"Authorization": f"Bearer {self.key}"}, self.body(prompt, location)))
+
+    async def generate(self, system: str, prompt: str, *, max_tokens: int = MAX_TOKENS, schema: dict[str, Any] | None = None) -> Answer:
+        if not self.key:
+            raise EngineError("OpenAI isn't connected. Add an API key in Settings.", fatal=True)
+        body = {"model": self.model, "instructions": system, "input": prompt, "max_output_tokens": max_tokens, "store": False}
+        return self._answer(await self._post(OPENAI_URL, {"Authorization": f"Bearer {self.key}"}, body))
+
+    def _answer(self, data: dict[str, Any]) -> Answer:
         text_parts, citations, sources, queries, refused = [], [], [], [], False
         searches = 0
         for item in data.get("output") or []:
@@ -362,11 +412,25 @@ class GeminiEngine(Engine):
     def body(self, prompt: str) -> dict[str, Any]:
         return {"model": self.model, "input": prompt, "tools": [{"type": "google_search"}], "store": False}
 
-    async def ask(self, prompt: str, location: Location | None = None) -> Answer:
+    def _headers(self) -> dict[str, str]:
         if not self.key:
             raise EngineError("Gemini isn't connected. Add an API key in Settings.", fatal=True)
-        headers = {"x-goog-api-key": self.key, "Api-Revision": GEMINI_API_REVISION}
-        data = await self._post(GEMINI_URL, headers, self.body(prompt))
+        return {"x-goog-api-key": self.key, "Api-Revision": GEMINI_API_REVISION}
+
+    async def ask(self, prompt: str, location: Location | None = None) -> Answer:
+        return self._answer(await self._post(GEMINI_URL, self._headers(), self.body(prompt)))
+
+    async def generate(self, system: str, prompt: str, *, max_tokens: int = MAX_TOKENS, schema: dict[str, Any] | None = None) -> Answer:
+        body = {
+            "model": self.model,
+            "system_instruction": system,
+            "input": prompt,
+            "generation_config": {"max_output_tokens": max_tokens},
+            "store": False,
+        }
+        return self._answer(await self._post(GEMINI_URL, self._headers(), body))
+
+    def _answer(self, data: dict[str, Any]) -> Answer:
         text_parts, citations, sources, queries = [], [], [], []
         for step in data.get("steps") or []:
             kind = step.get("type")
@@ -412,6 +476,11 @@ class GeminiEngine(Engine):
         )
 
 
+def searches_anyway(model: str) -> bool:
+    """OpenRouter models that search the web on every request (Perplexity's, and ``:online`` variants)."""
+    return model.startswith("perplexity/") or model.endswith(":online")
+
+
 class OpenRouterEngine(Engine):
     provider = "openrouter"
 
@@ -422,9 +491,24 @@ class OpenRouterEngine(Engine):
         return {"model": self.model, "messages": [{"role": "user", "content": prompt}], "plugins": [plugin]}
 
     async def ask(self, prompt: str, location: Location | None = None) -> Answer:
+        return self._answer(await self._post(OPENROUTER_URL, self._headers(), self.body(prompt)), searched=True)
+
+    async def generate(self, system: str, prompt: str, *, max_tokens: int = MAX_TOKENS, schema: dict[str, Any] | None = None) -> Answer:
+        if searches_anyway(self.model):
+            raise EngineError(f"{self.model} always searches the web, so it can't be used here; choose another model.", fatal=True)
+        body = {
+            "model": self.model,
+            "messages": [{"role": "system", "content": system}, {"role": "user", "content": prompt}],
+            "max_tokens": max_tokens,
+        }
+        return self._answer(await self._post(OPENROUTER_URL, self._headers(), body), searched=False)
+
+    def _headers(self) -> dict[str, str]:
         if not self.key:
             raise EngineError("OpenRouter isn't connected. Sign in or add a key in Settings.", fatal=True)
-        data = await self._post(OPENROUTER_URL, {"Authorization": f"Bearer {self.key}"}, self.body(prompt))
+        return {"Authorization": f"Bearer {self.key}"}
+
+    def _answer(self, data: dict[str, Any], *, searched: bool) -> Answer:
         choices = data.get("choices") or []
         if not choices:
             error = data.get("error") or {}
@@ -457,7 +541,7 @@ class OpenRouterEngine(Engine):
             {
                 "input_tokens": int(usage.get("prompt_tokens") or 0),
                 "output_tokens": int(usage.get("completion_tokens") or 0),
-                "searches": 1,
+                "searches": 1 if searched else 0,
                 **({"reported_cost_usd": float(cost)} if isinstance(cost, (int, float)) else {}),
             },
             data.get("model", self.model),
@@ -470,7 +554,20 @@ class OllamaEngine(Engine):
     web_search = False
 
     async def ask(self, prompt: str, location: Location | None = None) -> Answer:
-        body = {"model": self.model, "messages": [{"role": "user", "content": prompt}], "stream": False}
+        return await self._chat({"model": self.model, "messages": [{"role": "user", "content": prompt}], "stream": False})
+
+    async def generate(self, system: str, prompt: str, *, max_tokens: int = MAX_TOKENS, schema: dict[str, Any] | None = None) -> Answer:
+        body: dict[str, Any] = {
+            "model": self.model,
+            "messages": [{"role": "system", "content": system}, {"role": "user", "content": prompt}],
+            "stream": False,
+            "options": {"num_predict": max_tokens},
+        }
+        if schema is not None:
+            body["format"] = schema  # Ollama constrains the reply to this JSON schema
+        return await self._chat(body)
+
+    async def _chat(self, body: dict[str, Any]) -> Answer:
         try:
             async with httpx.AsyncClient(timeout=600.0, transport=self.transport) as client:
                 response = await client.post(f"{ollama_url()}/api/chat", json=body)

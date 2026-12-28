@@ -23,6 +23,9 @@ REQUIRED = [
     "indexa/schemas/audit-report.v1.json",
     "indexa/prompt_packs/global/saas.yaml",
     "indexa/prompt_packs/india/local-services.yaml",
+    "indexa/skills/builtin/seo-remediation/skill.yaml",
+    "indexa/skills/builtin/seo-remediation/instructions.md",
+    "indexa/schemas/experiment.v1.json",
 ]
 MIN_INTERFACE_FILES = 50
 # Never ship these, whatever ends up in the tree.

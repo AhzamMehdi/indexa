@@ -2,7 +2,7 @@
 
 Releases are built and published by [`.github/workflows/release.yml`](../.github/workflows/release.yml) when a version tag is pushed.
 
-**Publishing is public.** A package on PyPI can be downloaded by anyone, and its source package contains all of Indexa's source code, even while the GitHub repository is private. Decide that before the first release.
+**Publishing is public.** A package on PyPI can be downloaded by anyone, and its source package contains all of Indexa's source code (which is already public on GitHub). Decide that before the first release.
 
 ## What the workflow does
 

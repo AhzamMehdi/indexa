@@ -43,7 +43,7 @@ from indexa.data.ai_crawlers import AI_CRAWLERS, SEARCH_CRAWLERS
 from indexa.integrations.pagespeed import run_pagespeed
 from indexa.net.safety import InvalidURLError, SafetyPolicy, UnsafeTargetError
 from indexa.report.render import to_markdown
-from indexa.server import visibility_api
+from indexa.server import experiments_api, skills_api, visibility_api
 
 PACKAGED_UI = Path(__file__).resolve().parent.parent / "ui" / "static"
 LOCAL_HOSTNAMES = frozenset({"localhost", "127.0.0.1", "[::1]"})
@@ -422,6 +422,14 @@ def create_app(
     app.state.visibility = visibility_api.register(
         app, transport=visibility_transport, pricing_transport=pricing_transport, run_schedules=run_schedules
     )
+
+    # -- AI skills (fixes, structured data, llms.txt, briefs) ---------------------
+
+    app.state.skills = skills_api.register(app, target=target, policy=policy, transport=transport, engine_transport=visibility_transport)
+
+    # -- experiments ---------------------------------------------------------------
+
+    experiments_api.register(app)
 
     # -- the interface -----------------------------------------------------------
 

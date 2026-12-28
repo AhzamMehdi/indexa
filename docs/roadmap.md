@@ -25,8 +25,8 @@ Tracks the v0 requirements from the product requirements document (IDs `V0-xxx`)
 | V0-017 | JSON reports | Done: versioned JSON Schema |
 | V0-018 | Markdown reports | Done |
 | V0-030 | CLI configuration | Done for auditing and provider connections (`indexa connect`) |
-| V0-031 | Documentation | Done for auditing |
-| V0-032 | Automated tests | Done for crawler, parsers, rules, reports, CLI, local server and connections |
+| V0-031 | Documentation | Done: README, [rules.md](rules.md), [skills.md](skills.md), [releasing.md](releasing.md) |
+| V0-032 | Automated tests | Done for crawler, parsers, rules, reports, CLI, local server, connections, AI visibility, skills and experiments |
 
 ## Local app (done, placeholder styling)
 
@@ -53,9 +53,9 @@ Anthropic (`ant auth login` sign-in or API key), OpenAI, Gemini, OpenRouter (bro
 
 Still to do: final visual design, saved reports, an end-to-end browser test suite, and the release build that bundles the interface into the wheel.
 
-## Phase 2: intelligence engine (AI visibility done; the rest next)
+## Phase 2: intelligence engine (done)
 
-`indexa visibility`, the **AI visibility tracker** tool in the app, and two read-only MCP tools. Code in `src/indexa/visibility/`; packs in `src/indexa/prompt_packs/`.
+AI visibility: `indexa visibility`, the **AI visibility tracker** in the app and read-only MCP tools; code in `src/indexa/visibility/`, packs in `src/indexa/prompt_packs/`. Skills and fixes: `indexa skills`, `indexa fix` and **AI fixes**; code in `src/indexa/skills/`. Experiments: `indexa experiment` and **Citation experiments**; code in `src/indexa/experiments/`.
 
 | ID | Requirement | Status |
 |---|---|---|
@@ -63,17 +63,17 @@ Still to do: final visual design, saved reports, an end-to-end browser test suit
 | V0-023 | Repeated sampling, each sample stored independently | Done: interleaved, JSONL per run, usage ledger per call (PRD §8.6). Retries 3× with backoff and jitter; credential and quota errors stop that engine. |
 | V0-024 | Citation extraction (URLs and domains) | Done: cited sources and consulted sources kept apart; Gemini redirect URLs resolved to the titled site. |
 | V0-025 | Brand name and alias matching | Done: whole-word, case-insensitive, Unicode-normalised; brand domain counts too. |
-| V0-026 | Brand representation against the brand profile | Partial: sentences naming the brand are collected beside the official description for a person to compare. No automatic judgement. |
+| V0-026 | Brand representation against the brand profile | Done: reports collect the sentences naming the brand beside the official descriptions, and the `ai-visibility-analysis` skill compares them: each claim the answers make, whether it matches the profile, what they leave out, with evidence references to the answers. |
 | V0-027 | Prompt pack loader (YAML, validated) | Done: every problem reported at once; four built-in packs, CC BY 4.0. |
 | V0-028 | Paired-language prompts sharing intent IDs | Done: packs declare languages and every intent must have each one; per-language variable values (`city@hi`). Hindi and Hinglish translations are drafts awaiting a fluent speaker's review. |
 | (§ AI visibility) | Paste mode for the consumer apps | Done: `indexa visibility paste` / `import` and "The apps" in the app. The person asks each question in ChatGPT, Perplexity, Gemini, Copilot and others and pastes the answers; they're stored as samples (`app:<name>`), so reports, comparisons and trends work unchanged. Free, nothing sent anywhere. |
 | (§ AI visibility) | Change over time | Done: `indexa visibility compare` and `trend`, the app's Change over time panel and an MCP tool. Only questions both runs asked of the same engine are compared; changes carry 95% intervals (Newcombe's method from Wilson intervals) and are called up or down only when the interval excludes zero. |
 | (§ AI visibility) | Scheduled runs | Done: "Repeat" in the app's cost step, a Schedules panel, and `indexa visibility schedule add/list/pause/resume/remove/limit/run-due/background`. Every week, 2 weeks or month; a required limit per run; the cost re-estimated before each run (skipped if over the limit or an engine isn't connected); an optional monthly limit across schedules, checked under a lock with runs in progress counted at their limit. Runs while the app is open, or from an hourly Task Scheduler / launchd / cron entry the person turns on. |
-| V0-019, V0-020 | Skill execution on pre-fetched data, with output validation | Next |
-| V0-021 | AI-generated fixes. Each audit rule already includes a deterministic recommendation. | Next |
-| V0-029 | Experiment data format | Next |
+| V0-019, V0-020 | Skill execution on pre-fetched data, with output validation | Done: `indexa skills run` and **AI fixes** in the app. Skills are a folder (`skill.yaml` with inputs, fields, output cap and JSON Schema; `instructions.md`), versioned, five built in, your own in the skills folder. Inputs come only from Indexa's fetchers, with evidence IDs; the model gets no tools or web access, the data is fenced off from the instructions (PRD §9.5); at most 20 skills a request; estimate, a yes and a limit first. Replies must match the schema and cite only IDs that were sent, or they're rejected. See [skills.md](skills.md). |
+| V0-021 | AI-generated fixes | Done: `indexa fix <site>` and the `seo-remediation` skill: fixes grouped by cause and ordered by impact, steps for the person's platform, code to adapt, how to check each, caveats and decisions left to the person. Never applied automatically. Without a provider, the audit's own recommendations, grouped by rule. |
+| V0-029 | Experiment data format | Done: `indexa experiment` and **Citation experiments** in the app. Treatment and control pages, a change log, and dated observations (k of n answers citing the page) from saved visibility runs or by hand, in [`experiment.v1.json`](../src/indexa/schemas/experiment.v1.json). The analysis compares baseline with after per group and page, with 95% intervals, and the treatment's change with the control's. |
 
-Not verified against live APIs yet: every adapter is tested against each provider's documented request and response format (checked 2026-12-20), but no real key has been used. Perplexity's own API is not used directly: it retired Sonar chat completions on 2026-09-27 for a newer Agent API, so Perplexity goes through OpenRouter for now.
+Not verified against live APIs yet: every adapter is tested against each provider's documented request and response format (checked 2026-12-20; the skill calls, with a system instruction, no tools and an output cap, on 2026-12-28), but no real key has been used. Perplexity's own API is not used directly: it retired Sonar chat completions on 2026-09-27 for a newer Agent API, so Perplexity goes through OpenRouter for now.
 
 ## Known gaps in the audit module
 

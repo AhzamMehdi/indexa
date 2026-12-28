@@ -1,0 +1,79 @@
+id: seo-remediation
+version: 1.0.0
+name: Fixes for audit findings
+summary: Turns a site's audit findings into ordered, specific fixes with steps, code to adapt and a way to check each one.
+license: AGPL-3.0-or-later
+inputs: [findings, pages, site]
+fields:
+  stack:
+    label: Platform
+    help: What the site is built with, e.g. WordPress with Yoast, Shopify, Next.js, hand-written HTML.
+max_output_tokens: 14000
+expected_output_tokens: 6000
+output_schema:
+  type: object
+  additionalProperties: false
+  required: [summary, fixes]
+  properties:
+    summary:
+      type: string
+      title: Summary
+      maxLength: 1500
+    fixes:
+      type: array
+      title: Fixes
+      minItems: 1
+      maxItems: 25
+      items:
+        type: object
+        additionalProperties: false
+        required: [title, priority, effort, why, steps, verify, evidence]
+        properties:
+          title: {type: string, maxLength: 160}
+          priority: {type: string, title: Priority, enum: [high, medium, low]}
+          effort: {type: string, title: Effort, enum: [minutes, hours, days]}
+          pages:
+            type: array
+            title: Pages
+            maxItems: 30
+            items: {type: string, maxLength: 500}
+          why: {type: string, title: Why it matters, maxLength: 800}
+          steps:
+            type: array
+            title: Steps
+            minItems: 1
+            maxItems: 12
+            items: {type: string, maxLength: 700}
+          code:
+            type: array
+            title: Code to adapt
+            maxItems: 5
+            items:
+              type: object
+              additionalProperties: false
+              required: [where, language, snippet]
+              properties:
+                where: {type: string, title: Where, maxLength: 300}
+                language: {type: string, enum: [html, json, xml, text, php, javascript, css, apache, nginx, robots, markdown]}
+                snippet: {type: string, title: Snippet, contentMediaType: text/plain, maxLength: 5000}
+          verify: {type: string, title: How to check it worked, maxLength: 700}
+          caveats: {type: string, title: Be careful, maxLength: 700}
+          evidence:
+            type: array
+            minItems: 1
+            maxItems: 40
+            items: {type: string, pattern: "^[FPS][0-9]+$"}
+    needs_a_person:
+      type: array
+      title: Decisions for you
+      maxItems: 10
+      items:
+        type: object
+        additionalProperties: false
+        required: [question, evidence]
+        properties:
+          question: {type: string, maxLength: 500}
+          evidence:
+            type: array
+            minItems: 1
+            items: {type: string, pattern: "^[FPS][0-9]+$"}
