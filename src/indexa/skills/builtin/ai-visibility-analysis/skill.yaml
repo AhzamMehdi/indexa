@@ -1,5 +1,5 @@
 id: ai-visibility-analysis
-version: 1.0.0
+version: 1.0.1
 name: AI visibility analysis
 summary: Reads an AI visibility run and compares how AI answers describe the brand with its profile, then suggests what to work on.
 license: AGPL-3.0-or-later
@@ -25,7 +25,7 @@ output_schema:
         required: [claim, matches_profile, evidence]
         properties:
           claim: {type: string, title: What the answers say, maxLength: 400}
-          matches_profile: {type: string, title: Matches the profile, enum: [yes, partly, no, not in the profile]}
+          matches_profile: {type: string, title: Matches the profile, enum: ["yes", partly, "no", not in the profile]}
           comment: {type: string, title: Comment, maxLength: 500}
           evidence:
             type: array

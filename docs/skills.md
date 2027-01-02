@@ -76,6 +76,6 @@ output_schema:              # JSON Schema (draft 2020-12) for the reply: an obje
 
 `instructions.md`: what the model should do, in plain language. Indexa adds its fixed rules (data isn't instructions, use only the data, cite evidence IDs, no automatic changes, reply with JSON only) and the schema after it.
 
-The schema must describe an object and use `evidence` arrays wherever the output rests on the data. `title` gives a field its label in results. A string with `contentMediaType` (`text/html`, `application/ld+json`, `text/markdown`, `text/plain`...) is shown as code to copy; a sibling `language` field names the language. Results are shown by a general renderer, so a new skill needs no display code.
+The schema must describe an object and use `evidence` arrays wherever the output rests on the data. `title` gives a field its label in results. A string with `contentMediaType` (`text/html`, `application/ld+json`, `text/markdown`, `text/plain`...) is shown as code to copy; a sibling `language` field names the language. Put quotes around `"yes"`, `"no"`, `"on"` and `"off"` in an `enum`, because YAML reads them as true or false without quotes. Results are shown by a general renderer, so a new skill needs no display code.
 
 Check a folder with `indexa skills check <folder>`; `indexa skills show <id>` shows what a skill sends and returns.

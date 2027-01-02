@@ -179,6 +179,9 @@ def parse_skill(data: Any, instructions: str, source: str) -> Skill:
             Draft202012Validator.check_schema(schema)
         except SchemaError as exc:
             problems.append(f"`output_schema` isn't a valid JSON Schema: {exc.message}")
+        for value in _unquoted_booleans(schema):
+            word = "yes/on/true" if value else "no/off/false"
+            problems.append(f"a text `enum` contains {value}: put quotes around the value, because YAML reads an unquoted {word} as {str(value).lower()}")
         if "evidence" not in _schema_keys(schema):
             problems.append("`output_schema` must have `evidence` arrays (input IDs) wherever the output rests on the data")
 
@@ -203,6 +206,20 @@ def parse_skill(data: Any, instructions: str, source: str) -> Skill:
         fields=tuple(fields),
         source=source,
     )
+
+
+def _unquoted_booleans(node: Any) -> list[bool]:
+    """Booleans in the ``enum`` of a string, which no reply could ever match (unquoted ``yes`` or ``no`` in YAML)."""
+    found: list[bool] = []
+    if isinstance(node, dict):
+        if node.get("type") == "string" and isinstance(node.get("enum"), list):
+            found += [v for v in node["enum"] if isinstance(v, bool)]
+        for value in node.values():
+            found += _unquoted_booleans(value)
+    elif isinstance(node, list):
+        for item in node:
+            found += _unquoted_booleans(item)
+    return found
 
 
 def _schema_keys(node: Any) -> set[str]:

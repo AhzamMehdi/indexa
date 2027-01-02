@@ -45,6 +45,7 @@ const lines = (text: string) =>
     .split(/[\n,]+/)
     .map((s) => s.trim())
     .filter(Boolean);
+const whole = (text: string) => /^\d+$/.test(text.trim());
 const today = () => new Date().toISOString().slice(0, 10);
 
 function useError() {
@@ -82,7 +83,7 @@ function NewExperiment({ onCreated }: { onCreated: (shown: Shown) => void }) {
           <input className={inputClass} value={form.name} onChange={set("name")} required />
         </Field>
         <Field label="ID" hint="Lower-case letters, digits and hyphens, e.g. pricing-faq.">
-          <input className={inputClass} value={form.id} onChange={set("id")} required pattern="[a-z0-9][a-z0-9-]{1,62}[a-z0-9]" />
+          <input className={inputClass} value={form.id} onChange={set("id")} required pattern="[a-z0-9][a-z0-9\-]{1,62}[a-z0-9]" title="3 to 64 lower-case letters, digits and hyphens" />
         </Field>
       </div>
       <Field label="Site">
@@ -229,7 +230,12 @@ function ExperimentView({ shown, runs, onChange, onDeleted }: { shown: Shown; ru
               type="button"
               className={buttonClass}
               disabled={!runId}
-              onClick={() => void wrap(async () => onChange(await api<Shown>(`/experiments/${e.id}/observations`, { run: runId })))}
+              onClick={() =>
+                void wrap(async () => {
+                  onChange(await api<Shown>(`/experiments/${e.id}/observations`, { run: runId }));
+                  setRunId("");
+                })
+              }
             >
               Record
             </button>
@@ -263,9 +269,9 @@ function ExperimentView({ shown, runs, onChange, onDeleted }: { shown: Shown; ru
               <button
                 type="button"
                 className={secondaryButtonClass}
-                disabled={!manual.k || !manual.n}
+                disabled={!whole(manual.k) || !whole(manual.n)}
                 onClick={() =>
-                  void wrap(async () =>
+                  void wrap(async () => {
                     onChange(
                       await api<Shown>(`/experiments/${e.id}/observations`, {
                         page: manual.page,
@@ -274,8 +280,9 @@ function ExperimentView({ shown, runs, onChange, onDeleted }: { shown: Shown; ru
                         date: manual.date,
                         note: manual.note,
                       }),
-                    ),
-                  )
+                    );
+                    setManual({ ...manual, k: "", n: "", note: "" }); // so a second click can't add it twice
+                  })
                 }
               >
                 Add

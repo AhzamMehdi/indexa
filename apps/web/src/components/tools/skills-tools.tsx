@@ -285,13 +285,13 @@ export function AiFixes() {
   const [fields, setFields] = useState<Record<string, string>>({});
   const [engine, setEngine] = useState("");
   const [maxPages, setMaxPages] = useState(25);
-  const [prepared, setPrepared] = useState<Prepared | null>(null);
+  const [prepared, setPrepared] = useState<(Prepared & { request: string }) | null>(null);
   const [budget, setBudget] = useState("");
   const [busy, setBusy] = useState<"" | "prepare" | "send" | "free">("");
   const [error, setError] = useState("");
   const [job, setJob] = useState<Job | null>(null);
   const [free, setFree] = useState<{ site: string; items: Recommendation[] } | null>(null);
-  const poll = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const followed = useRef<symbol | null>(null); // the job view being kept up to date; replaced when another opens
 
   const loadHistory = useCallback(async () => {
     const data = await api<{ jobs: JobRow[] }>("/skills/jobs");
@@ -312,7 +312,7 @@ export function AiFixes() {
       .then((data) => setHistory(data.jobs))
       .catch(() => setHistory([]));
     return () => {
-      if (poll.current) clearTimeout(poll.current);
+      followed.current = null;
     };
   }, []);
 
@@ -340,17 +340,21 @@ export function AiFixes() {
 
   const follow = useCallback(
     (id: string) => {
+      const me = Symbol(id);
+      followed.current = me;
       const tick = async () => {
+        if (followed.current !== me) return;
         try {
           const state = await api<Job>(`/skills/jobs/${id}`);
+          if (followed.current !== me) return; // another job was opened meanwhile
           setJob(state);
           if (state.running || state.status === "running") {
-            poll.current = setTimeout(tick, 1000);
+            setTimeout(tick, 1000);
           } else {
             void loadHistory().catch(() => undefined);
           }
         } catch (e) {
-          setError(e instanceof Error ? e.message : String(e));
+          if (followed.current === me) setError(e instanceof Error ? e.message : String(e));
         }
       };
       void tick();
@@ -358,22 +362,25 @@ export function AiFixes() {
     [loadHistory],
   );
 
+  const body = {
+    skills: chosen,
+    site: needsSite ? site.trim() : null,
+    run: needsRun ? runId : null,
+    page: page.trim() || null,
+    fields: Object.fromEntries(shownFields.map((f) => [f.name, fields[f.name] ?? ""])),
+    engine,
+    max_pages: maxPages,
+  };
+  const request = JSON.stringify(body);
+  const outdated = !!prepared && prepared.request !== request;
+
   async function prepare() {
     setError("");
     setPrepared(null);
     setBusy("prepare");
     try {
-      const body = {
-        skills: chosen,
-        site: needsSite ? site.trim() : null,
-        run: needsRun ? runId : null,
-        page: page.trim() || null,
-        fields: Object.fromEntries(shownFields.map((f) => [f.name, fields[f.name] ?? ""])),
-        engine,
-        max_pages: maxPages,
-      };
       const data = await api<Prepared>("/skills/prepare", body);
-      setPrepared(data);
+      setPrepared({ ...data, request });
       setBudget(data.suggested_budget_usd.toFixed(2));
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
@@ -554,9 +561,10 @@ export function AiFixes() {
                 <input className={`${inputClass} max-w-40`} value={budget} onChange={(e) => setBudget(e.target.value)} inputMode="decimal" />
               </Field>
             )}
+            {outdated && <p className="text-amber-700 dark:text-amber-300">You&apos;ve changed the form since this was prepared. Check the cost again to use the new choices.</p>}
             {budgetProblem && <p className="text-amber-700 dark:text-amber-300">{budgetProblem}</p>}
             <div className="flex gap-3">
-              <button type="button" className={buttonClass} disabled={!prepared.estimate.runnable || !!busy || (!!budgetProblem && budgetProblem.startsWith("Enter"))} onClick={send}>
+              <button type="button" className={buttonClass} disabled={!prepared.estimate.runnable || outdated || !!busy || (!!budgetProblem && budgetProblem.startsWith("Enter"))} onClick={send}>
                 {busy === "send" ? "Sending…" : prepared.estimate.free ? "Run" : "Send"}
               </button>
               <button type="button" className={secondaryButtonClass} onClick={() => setPrepared(null)}>

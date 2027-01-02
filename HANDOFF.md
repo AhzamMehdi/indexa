@@ -1,6 +1,6 @@
 # Handoff: where to pick up
 
-Last updated 2026-12-28. Read this first when resuming work on Indexa.
+Last updated 2027-01-02. Read this first when resuming work on Indexa.
 
 ## What Indexa is now
 
@@ -28,7 +28,7 @@ indexa                                  # opens http://localhost:8484
 Checks to run before committing:
 
 ```bash
-pytest -q                               # 368 tests, all passing at handoff
+pytest -q                               # 369 tests, all passing at handoff
 cd apps/web && npm run lint && npm run build
 python -m build && python scripts/check_dist.py dist   # only when changing packaging
 ```
@@ -68,8 +68,8 @@ python -m build && python scripts/check_dist.py dist   # only when changing pack
 3. **Try app linking in real sessions.** Tests cover the config edits, a stdio round trip and a live audit over MCP, but no real Claude Code, Codex, Cursor or Gemini session has used it yet. `indexa link claude-code` changes the user's Claude Code settings, so ask first.
 4. **Hindi and Hinglish prompts need a fluent speaker's review** (`india-*` packs, marked draft). Then mark them `reviewed`.
 5. **First release: needs the user.** Packaging is done: [`release.yml`](.github/workflows/release.yml) builds the interface, the packages, checks them (`scripts/check_dist.py`), runs the tests against the installed wheel and publishes on a `v*` tag; see [docs/releasing.md](docs/releasing.md). A local build was checked the same way, and a manual run on GitHub passed its build job (publishing runs only on a tag). Still needed: the user deciding to publish to PyPI at all, and their PyPI trusted-publisher setup. No PyPI project was called `indexa` on 2026-12-28.
-6. **What's next: ask the user.** Phase 2 is done. The PRD's phase 3 (landing page, anonymous audits, sign-in, projects, ownership verification) assumes a hosted web app, and the user chose a local app instead, so confirm before building any of it. Items that fit the local app: Google Search Console and GA4 imports (PRD phase 4; the `gsc-analysis` and `ga4-referrals` skills in the PRD catalogue need them as inputs), a contribution guide and community prompt packs and skills (phase 5), and Perplexity directly (its new Agent API) if the user wants it; OpenRouter covers it now. The browser walkthrough of the **AI fixes** and **Citation experiments** pages hasn't been done (the Chrome extension wasn't connected); they were checked through the API on a demo with a fake site and a fake OpenRouter, plus lint, type-check and build.
-7. **Unverified live path:** PageSpeed Insights has only been tested with mocked responses.
+6. **What's next: ask the user.** Phase 2 is done. The PRD's phase 3 (landing page, anonymous audits, sign-in, projects, ownership verification) assumes a hosted web app, and the user chose a local app instead, so confirm before building any of it. Items that fit the local app: Google Search Console and GA4 imports (PRD phase 4; the `gsc-analysis` and `ga4-referrals` skills in the PRD catalogue need them as inputs), a contribution guide and community prompt packs and skills (phase 5), and Perplexity directly (its new Agent API) if the user wants it; OpenRouter covers it now. The **AI fixes** and **Citation experiments** pages were walked through in headless Chrome on 2027-01-02 (desktop and phone width, fake site and fake OpenRouter); the problems it found are fixed.
+7. **Unverified live path:** a real PageSpeed Insights result. A live call on 2027-01-02 without a key got HTTP 429 (Google's shared daily quota was used up) and the error was reported properly, but parsing a real result is tested only with mocked responses. It needs the user to connect a PageSpeed key.
 8. **Decisions to confirm with the user:**
    - AGPL-3.0-or-later vs AGPL-3.0-only.
    - The single Python package layout instead of separate `packages/*`.
@@ -80,6 +80,8 @@ python -m build && python scripts/check_dist.py dist   # only when changing pack
 ## Things that will trip you up
 
 - **Next.js 16 differs from older versions.** Read `apps/web/AGENTS.md` and the docs in `apps/web/node_modules/next/dist/docs/` before changing the web app. Static export (`output: "export"`) rules out rewrites, the proxy file, cookies and `dynamicParams: true`. `next.config.ts` switches to dev-only rewrites through `PHASE_DEVELOPMENT_SERVER`.
+- **Interfaces built on Windows:** Next 16.5.3's export names the router's prefetch files wrongly on Windows (folders instead of dots), so every link prefetch got a 404. `apps/web/scripts/copy-to-package.mjs` renames them in the packaged copy; `apps/web/out` itself stays wrong. Linux builds (CI, releases, Vercel) aren't affected.
+- **YAML `yes` and `no` are booleans:** quote them in a skill's `enum` (`["yes", "no"]`), or every such reply is rejected. `parse_skill` now reports it.
 - **MCP SDK v2:** use `from mcp.server.mcpserver import MCPServer`, not `FastMCP`, which is the v1 name. Called in-process, tools raise `ToolError` and return a `CallToolResult`; over the protocol an error becomes an error result. `indexa mcp` must never print to stdout.
 - **Anthropic SDK 2.x runs on `httpx2`**, not `httpx`: test transports for it must be `httpx2.MockTransport`. It sends the key in an `Authorization` header, and API version `2026-10-21`.
 - **Paste runs are `status: "open"`** until finished, so `store.mark_interrupted()` (which only touches `"running"`) leaves them alone. Their samples are rewritten whole on each save (`store.save_samples`), because an answer can be edited or removed. Don't automate the consumer apps (browser automation or scraping of ChatGPT and the like): their terms forbid it, which is why paste mode exists.

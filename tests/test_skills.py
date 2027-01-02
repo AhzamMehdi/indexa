@@ -140,6 +140,12 @@ def test_skill_problems_are_all_reported():
         assert fragment in message
 
 
+def test_unquoted_yes_and_no_in_an_enum_are_reported():
+    schema = yaml.safe_load("{type: object, properties: {ok: {type: string, enum: [yes, no]}, evidence: {type: array}}}")
+    with pytest.raises(SkillError, match="put quotes around"):
+        parse_skill(definition(output_schema=schema), "Do it.", "test")
+
+
 def test_output_schema_must_be_an_object_with_evidence():
     with pytest.raises(SkillError, match="JSON Schema for an object"):
         parse_skill(definition(output_schema={"type": "array"}), "Do it.", "test")
@@ -482,7 +488,10 @@ def test_visibility_analysis_reads_a_saved_run():
     assert {"B1", "V1", "A1"} <= p.inputs.ids
     reply = {
         "summary": "Acme appears for agency questions.",
-        "representation": [{"claim": "A good CRM for agencies", "matches_profile": "partly", "evidence": ["A1", "B1"]}],
+        "representation": [
+            {"claim": f"Claim {n}", "matches_profile": verdict, "evidence": ["A1", "B1"]}
+            for n, verdict in enumerate(("yes", "partly", "no", "not in the profile"))
+        ],
         "actions": [{"title": "Publish an agency page", "why": "Answers mention agencies.", "steps": ["Write it."], "evidence": ["V1"]}],
     }
     job = run_job(prepared, request, FakeEngine(reply))
