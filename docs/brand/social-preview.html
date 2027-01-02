@@ -1,0 +1,53 @@
+<!doctype html>
+<!-- Source of social-preview.png (1280 x 640), the GitHub repository's social preview.
+     The report is real output of `indexa audit example.com`. Geist comes from apps/site, so run `npm install` there first.
+     Render from the repo root:
+     chrome - -headless=new - -allow-file-access-from-files - -hide-scrollbars - -window-size=1280,640 - -virtual-time-budget=3000
+       - -screenshot=<absolute path>/docs/brand/social-preview.png <file URL of this page>
+     (write each "- -" as two hyphens; HTML comments can't contain them) -->
+<html lang="en">
+<meta charset="utf-8">
+<title>Indexa social preview</title>
+<style>
+  @font-face { font-family: Geist; font-weight: 100 900; src: url(../../apps/site/node_modules/next/dist/next-devtools/server/font/geist-latin.woff2); }
+  @font-face { font-family: Geist Mono; font-weight: 100 900; src: url(../../apps/site/node_modules/next/dist/next-devtools/server/font/geist-mono-latin.woff2); }
+  * { box-sizing: border-box; margin: 0; }
+  body { position: relative; width: 1280px; height: 640px; overflow: hidden; background: #000; color: #f4f4f4; font-family: Geist; }
+  .left { position: absolute; left: 88px; top: 122px; }
+  .mark { display: block; width: 150px; height: 150px; margin-left: -1px; }
+  h1 { margin: 18px 0 0 -7px; font-size: 128px; font-weight: 600; line-height: 1.1; letter-spacing: -0.05em; }
+  .tag { margin-top: 20px; font-size: 33px; line-height: 1.3; letter-spacing: -0.02em; }
+  .list { margin-top: 12px; font-size: 22px; line-height: 1.4; color: #a1a1a1; }
+  .panel { position: absolute; left: 712px; top: 84px; width: 640px; height: 640px; padding: 30px 32px; border: 1px solid #333; border-radius: 20px; background: #0c0c0c; }
+  pre { font: 400 22px/36px "Geist Mono"; color: #a1a1a1; }
+  b { font-weight: 500; color: #f4f4f4; }
+</style>
+<div class="left">
+  <svg class="mark" viewBox="0 0 32 32">
+    <rect x=".15" y=".15" width="31.7" height="31.7" rx="7" fill="#161616" stroke="#333" stroke-width=".3"/>
+    <rect x="6" y="20" width="4" height="6" rx="1" fill="#8c8c8c"/>
+    <rect x="12" y="16" width="4" height="10" rx="1" fill="#8c8c8c"/>
+    <rect x="20" y="14" width="6" height="12" rx="1" fill="#fff"/>
+    <circle cx="23" cy="9" r="3" fill="#fff"/>
+  </svg>
+  <h1>Indexa</h1>
+  <p class="tag">SEO and AI visibility from your terminal</p>
+  <p class="list">Site Audit · AI Visibility · Crawlers · Schema · Fixes</p>
+</div>
+<div class="panel"><pre>$ <b>indexa audit example.com</b>
+
+<b>WARNINGS (3)</b>
+  <b>Page has no H1</b> [1 occurrence]  headings.h1.missing
+    https://example.com/
+      No non-empty &lt;h1&gt;.
+  <b>Page has no meta description</b> [1 occurrence]  metadata.description.missing
+    https://example.com/
+      No non-empty meta description.
+  <b>No sitemap found</b> [1 occurrence]  sitemaps.missing
+    https://example.com/
+      No readable sitemap was found.
+
+<b>NOTICES (8)</b>
+  <b>No llms.txt</b> [1 occurrence]  ai-readiness.llms_txt.missing
+</pre></div>
+</html>
